@@ -14,12 +14,19 @@ Call these tools to learn specific Remotion topics:
 - **rule_remotion_text_animations** — Typewriter effect, word highlighting
 - **rule_remotion_trimming** — Trim start/end of animations with Sequence
 
+## Rendering and Export
+
+- **render_video** — Render the current project as an MP4 using `local` or `lambda` mode
+- **get_render_status** — Poll render progress and retrieve the MP4 download URL when complete
+
 ## Quick Start
 
 1. Call **rule_react_code** for the project format reference and exact tool call shape
 2. Build your project as a **files** map: { "/src/Video.tsx": "source code..." }
 3. Call **create_video** with files (and optionally entryFile, title, fps, etc.)
-4. For edits, call **create_video** again with only the changed files — previous files are preserved automatically
+4. Call **render_video** with `mode: "local"` or `mode: "lambda"` to export an MP4
+5. Poll **get_render_status** with the returned job ID until complete, then open the download URL
+6. For edits, call **create_video** again with only the changed files — previous files are preserved automatically
 
 ## Important Rules
 

@@ -9,6 +9,7 @@ import { RULE_REMOTION_SEQUENCING } from "./rules/remotion-sequencing.js";
 import { RULE_REMOTION_TRANSITIONS } from "./rules/remotion-transitions.js";
 import { RULE_REMOTION_TEXT_ANIMATIONS } from "./rules/remotion-text-animations.js";
 import { RULE_REMOTION_TRIMMING } from "./rules/remotion-trimming.js";
+import { getRenderDownload, getRenderStatus, renderDownloadUrl, startRender } from "./rendering.js";
 import {
   DEFAULT_META,
   compileAndRespondWithProject,
@@ -182,6 +183,49 @@ export const createVideo = server.tool(
     return compileAndRespondWithProject(parseResult.data, sessionId, statusLines, "create_video");
   }
 );
+
+
+// --- Video rendering and export tools ---
+const renderVideoSchema = z.object({
+  mode: z.enum(["local", "lambda"]).default("local").describe("Render locally on this MCP server or use AWS Remotion Lambda."),
+  fileName: z.string().optional().describe("Optional MP4 filename for the exported video."),
+});
+export const renderVideo = server.tool({
+  name: "render_video",
+  description: "Render the current session's Remotion project to an MP4. Choose local rendering or AWS Remotion Lambda. Returns a job ID; call get_render_status to track progress and obtain the download URL.",
+  inputSchema: renderVideoSchema,
+}, async (params, ctx) => {
+  const caller = ctx.client.user();
+  const sessionId = caller?.conversationId ?? caller?.subject ?? ctx.request?.header("mcp-session-id") ?? "anonymous";
+  const project = getSessionProject(sessionId);
+  if (!project) return { isError: true, content: [{ type: "text" as const, text: "No video project exists in this session. Call create_video first." }] };
+  try {
+    const job = await startRender(project, params.mode, params.fileName);
+    return { content: [{ type: "text" as const, text: `Render job created.\nJob ID: ${job.id}\nMode: ${job.mode}\nStatus: ${job.status}\nCall get_render_status with jobId "${job.id}" to track progress and retrieve the MP4 download link.` }] };
+  } catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not start render: ${(error as Error).message}` }] }; }
+});
+const renderStatusSchema = z.object({ jobId: z.string().uuid().describe("The job ID returned by render_video.") });
+export const getRenderStatusTool = server.tool({
+  name: "get_render_status",
+  description: "Check an MP4 render job's status and progress. When completed, returns a download URL.",
+  inputSchema: renderStatusSchema,
+}, async ({ jobId }) => {
+  const job = await getRenderStatus(jobId);
+  if (!job) return { isError: true, content: [{ type: "text" as const, text: "Render job not found. Jobs are stored in memory and are lost when the MCP server restarts." }] };
+  const lines = [`Job ID: ${job.id}`, `Mode: ${job.mode}`, `Status: ${job.status}`, `Progress: ${job.progress}%`];
+  if (job.error) lines.push(`Error: ${job.error}`);
+  if (job.status === "completed") lines.push(`Download MP4: ${renderDownloadUrl(job.id)}`);
+  else if (job.status !== "failed") lines.push("Call get_render_status again to refresh progress.");
+  return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+});
+server.get("/renders/:jobId", async (c) => {
+  const download = await getRenderDownload(c.req.param("jobId"));
+  if (!download) return c.text("Render not found, not completed, or expired.", 404);
+  c.header("Content-Type", "video/mp4");
+  c.header("Content-Disposition", `attachment; filename="${download.fileName.replace(/"/g, "")}"`);
+  c.header("Cache-Control", "private, no-store");
+  return c.body(download.stream);
+});
 
 server.get("/.well-known/openai-apps-challenge", (c) => {
   return c.text("gP0NHv0ywqzsT3-iJ5is_xR6HysaW9Gbls7TeneGl8M");

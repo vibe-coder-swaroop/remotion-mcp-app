@@ -195,3 +195,7 @@ Note: [Remotion](https://remotion.dev) is a dependency with its own license. Fre
 ---
 
 Built with [mcp-use](https://mcp-use.com) and [Remotion](https://remotion.dev). Rule tools adapted from the [remotion-best-practices](https://github.com/remotion-dev/skills) skill by Remotion.
+
+## MP4 rendering
+
+Both local and AWS Remotion Lambda MP4 export modes are available. See [RENDERING.md](./RENDERING.md) for setup, environment variables, progress polling, and downloads.
