@@ -16,7 +16,7 @@ Call these tools to learn specific Remotion topics:
 
 ## Rendering and Export
 
-- **render_video** — Render the current project as an MP4 using `local` or `lambda` mode
+- **render_video** — Render the current project as an MP4 using local or lambda mode
 - **get_render_status** — Poll render progress and retrieve the MP4 download URL when complete
 
 ## Quick Start
