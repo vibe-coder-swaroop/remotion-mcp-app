@@ -24,7 +24,7 @@ Call these tools to learn specific Remotion topics:
 1. Call **rule_react_code** for the project format reference and exact tool call shape
 2. Build your project as a **files** map: { "/src/Video.tsx": "source code..." }
 3. Call **create_video** with files (and optionally entryFile, title, fps, etc.)
-4. Call **render_video** with `mode: "local"` or `mode: "lambda"` to export an MP4
+4. Call **render_video** with \`mode: "local"\` or \`mode: "lambda"\` to export an MP4
 5. Poll **get_render_status** with the returned job ID until complete, then open the download URL
 6. For edits, call **create_video** again with only the changed files — previous files are preserved automatically
 
