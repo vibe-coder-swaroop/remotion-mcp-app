@@ -216,11 +216,15 @@ The `files` parameter is a JSON string mapping virtual file paths to source code
 - Metadata (title, fps, dimensions) carries forward unless overridden
 - Sessions are capped at 250 concurrent projects with LRU eviction
 
-## License
+## License and attribution
 
-MIT -- see [LICENSE](LICENSE) for details.
+This repository contains multiple license scopes; the root [LICENSE](LICENSE) remains MIT for the inherited mcp-use Remotion MCP code and files covered by that grant. It does not relicense all bundled material:
 
-Note: [Remotion](https://remotion.dev) is a dependency with its own license. Free for individuals and companies with up to 3 employees. Larger organizations need a [company license](https://www.remotion.pro/license).
+- New standalone original Python worker and adapter code is covered by [LICENSES/PROPRIETARY-ADDITIONS.txt](LICENSES/PROPRIETARY-ADDITIONS.txt), only where identified there.
+- The 99 bundled Lemo-Opuscar `STYLE.md` guides remain **CC BY-NC 4.0**. Preserve the upstream credit and license; see [third_party/lemo-opuscar/LICENSE](third_party/lemo-opuscar/LICENSE) and [THIRD_PARTY_INTEGRATIONS.md](THIRD_PARTY_INTEGRATIONS.md).
+- Third-party dependencies, fonts, media, models, trademarks and assets retain their own licenses and terms.
+
+[Remotion](https://remotion.dev) is a dependency with its own license. Free for individuals and companies with up to 3 employees. Larger organizations need a [company license](https://www.remotion.pro/license).
 
 ---
 
