@@ -33,3 +33,7 @@ For separate containers, put both services on a private network. Do not expose p
 - No arbitrary scripts, shell arguments, archive extraction, URL fetching, or user-controlled paths.
 - Docker runs non-root with read-only root filesystem, dropped capabilities, internal network, resource limits, and dedicated data volume.
 - Queue/status is single-process in-memory and resets on restart; use a durable queue/database before multi-replica deployment.
+
+## Temporary dependency advisory exception
+
+As of 2026-12-24, Manim's transitive Pillow 13.0.0 dependency is flagged for CVE-2026-137940. No patched PyPI release is available yet. The worker accepts only structured text/math scene templates and audio; it does not accept image uploads or call Pillow ImageMath. CI ignores only this advisory while auditing all other dependencies. Remove the ignore and upgrade Pillow to 13.1.0 or later as soon as a patched release is available.
