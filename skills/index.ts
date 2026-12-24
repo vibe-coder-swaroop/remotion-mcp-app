@@ -5,6 +5,7 @@ import { LIBROSA_SKILL } from "./librosa-beat-sync.js";
 import { SHOTCRAFT_SKILL } from "./video-shotcraft-motion.js";
 import { BLENDER_MCP_SKILL } from "./blender-3d.js";
 import { RAPIER_PHYSICS_SKILL } from "./react-three-rapier-physics.js";
+import { LEMO_OPUSCAR_SKILL } from "./lemo-opuscar.js";
 
 export const VIDEO_SKILL_IDS = [
   "film-styles",
@@ -14,18 +15,20 @@ export const VIDEO_SKILL_IDS = [
   "video-shotcraft-motion",
   "blender-3d",
   "react-three-rapier-physics",
+  "lemo-opuscar",
 ] as const;
 
 export type VideoSkillId = (typeof VIDEO_SKILL_IDS)[number];
 
 export const VIDEO_SKILL_CATALOG = [
-  { id: "film-styles", name: "Film direction and visual styles", summary: "Cinematic storytelling, 99-style exploration, documentary, illustration, game, data, and 3D looks.", execution: "Remotion-native; Lemo-Opuscar is an external style reference with CC BY-NC documentation restrictions." },
+  { id: "film-styles", name: "Film direction and visual styles", summary: "Cinematic storytelling, 99-style exploration, documentary, illustration, game, data, and 3D looks.", execution: "Remotion-native; 99 upstream style guides are bundled under CC BY-NC 4.0." },
   { id: "manim-math", name: "Manim mathematical animation", summary: "Proofs, equations, geometry, calculus, and visual mathematical explanations.", execution: "External ManimCE worker or Remotion-native fallback." },
   { id: "pixelfx-pixel-art", name: "PixelFx pixel-art effects", summary: "Pixel VFX, sprite animation, game effects, palette control, and sprite sheets.", execution: "Remotion Canvas/SVG or optional upstream PixelFx workspace." },
   { id: "librosa-beat-sync", name: "Librosa beat-synchronized editing", summary: "Tempo, beat/onset timestamps, phrase-aware cuts, and frame-accurate music sync.", execution: "External Python/librosa worker; Remotion consumes timing JSON." },
   { id: "video-shotcraft-motion", name: "Video ShotCraft motion graphics", summary: "Professional product promos, shot recipes, parallax, kinetic type, and sound design.", execution: "Remotion-native original shot components; upstream Apache-2.0 library is optional." },
   { id: "blender-3d", name: "Blender 3D animation", summary: "Procedural modeling, materials, rigging, lighting, camera work, and offline rendering.", execution: "Separate Blender MCP connection required; GPL-3.0 implementation remains external." },
   { id: "react-three-rapier-physics", name: "React Three Rapier physics", summary: "Three.js scenes, rigid bodies, colliders, joints, collisions, and deterministic physics shots.", execution: "Available in the Remotion project runtime through installed React Three packages." },
+  { id: "lemo-opuscar", name: "Lemo-Opuscar 99-style library", summary: "Search and load all 99 style guides, then implement them as original Remotion compositions.", execution: "Bundled CC BY-NC 4.0 guides; render through the existing Remotion renderer." },
 ] as const;
 
 export const VIDEO_SKILLS: Record<VideoSkillId, string> = {
@@ -36,4 +39,5 @@ export const VIDEO_SKILLS: Record<VideoSkillId, string> = {
   "video-shotcraft-motion": SHOTCRAFT_SKILL,
   "blender-3d": BLENDER_MCP_SKILL,
   "react-three-rapier-physics": RAPIER_PHYSICS_SKILL,
+  "lemo-opuscar": LEMO_OPUSCAR_SKILL,
 };

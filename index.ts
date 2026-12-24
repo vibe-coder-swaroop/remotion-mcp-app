@@ -1,4 +1,5 @@
 import { MCPServer } from "mcp-use";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { observeMcpToolCall, posthog } from "./observability.js";
 import { RULE_INDEX } from "./rules/index.js";
@@ -11,6 +12,7 @@ import { RULE_REMOTION_TEXT_ANIMATIONS } from "./rules/remotion-text-animations.
 import { RULE_REMOTION_TRIMMING } from "./rules/remotion-trimming.js";
 import { getRenderDownload, getRenderStatus, renderDownloadUrl, startRender } from "./rendering.js";
 import { VIDEO_SKILL_CATALOG, VIDEO_SKILLS, VIDEO_SKILL_IDS } from "./skills/index.js";
+import { getLemoOpuscarStyle, searchLemoOpuscarStyles } from "./skills/lemo-opuscar.js";
 import {
   DEFAULT_META,
   compileAndRespondWithProject,
@@ -98,6 +100,32 @@ export const getVideoSkill = server.tool(
   async ({ skillId }) => ({ content: [{ type: "text" as const, text: VIDEO_SKILLS[skillId] }] })
 );
 
+// --- Lemo-Opuscar style discovery (99 styles) ---
+const listFilmStylesSchema = z.object({
+  query: z.string().max(120).optional(),
+  category: z.string().max(80).optional(),
+  page: z.number().int().min(1).max(20).optional().default(1),
+  pageSize: z.number().int().min(1).max(50).optional().default(25),
+});
+export const listFilmStyles = server.tool({
+  name: "list_film_styles",
+  description: "Search and paginate the complete 99-style Lemo-Opuscar catalog by name, alias, category, film example, or use case. Call get_film_style to load the full selected STYLE.md guide before authoring a Remotion composition.",
+  inputSchema: listFilmStylesSchema,
+}, async (params) => {
+  const result = searchLemoOpuscarStyles(params);
+  return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+});
+const getFilmStyleSchema = z.object({ styleId: z.string().min(1).max(100).describe("Style slug, English name, Chinese name, or alias returned by list_film_styles.") });
+export const getFilmStyle = server.tool({
+  name: "get_film_style",
+  description: "Load the full upstream Lemo-Opuscar STYLE.md guide for one of the 99 styles, including visual direction, production workflow, attribution, and CC BY-NC 4.0 documentation license.",
+  inputSchema: getFilmStyleSchema,
+}, async ({ styleId }) => {
+  const style = getLemoOpuscarStyle(styleId);
+  if (!style) return { isError: true, content: [{ type: "text" as const, text: `Unknown Lemo-Opuscar style: ${styleId}. Call list_film_styles to search the catalog.` }] };
+  return { content: [{ type: "text" as const, text: JSON.stringify(style, null, 2) }] };
+});
+
 // --- Video tool ---
 
 const projectVideoSchema = z.object({
@@ -115,7 +143,7 @@ const projectVideoSchema = z.object({
 
 const createVideoSchema = z.object({
   files: z.string().max(30 * 1024 * 1024).describe(
-    'REQUIRED. A JSON string of {path: code} mapping file paths to source code. Example: \'{"\/src\/Video.tsx":"import {AbsoluteFill} from \\"remotion\\";\\nexport default function Video(){return <AbsoluteFill\/>;}"}\'. For edits, only include changed files — unchanged files are kept from the previous call.'
+    'REQUIRED. A JSON string of {path: code} mapping file paths to source code. Example: \'{"\/src\/Video.tsx":"import {AbsoluteFill} from \"remotion\";\nexport default function Video(){return <AbsoluteFill\/>;}"}\'. For edits, only include changed files — unchanged files are kept from the previous call.'
   ),
   entryFile: z.string().optional().describe('Entry file path (default: "/src/Video.tsx"). Must match a key in files.'),
   title: z.string().optional().describe("Title shown in the video player"),
@@ -221,6 +249,97 @@ export const createVideo = server.tool(
   }
 );
 
+
+// --- Python engine worker: ManimCE and librosa ---
+function getEngineWorkerConfig() {
+  const baseUrl = process.env.PYTHON_WORKER_URL?.replace(/\/+$/, "");
+  const token = process.env.PYTHON_WORKER_TOKEN;
+  if (!baseUrl || !token) throw new Error("Python worker is not configured. Set PYTHON_WORKER_URL and PYTHON_WORKER_TOKEN.");
+  return { baseUrl, token };
+}
+async function callEngineWorker(path: string, init: RequestInit = {}) {
+  const { baseUrl, token } = getEngineWorkerConfig();
+  const response = await fetch(`${baseUrl}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(30000) });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : `Python worker returned HTTP ${response.status}`);
+  return payload as Record<string, any>;
+}
+function engineDownloadSignature(jobId: string, expires: number, secret: string) {
+  return createHmac("sha256", secret).update(`${jobId}.${expires}`).digest("hex");
+}
+const submitEngineJobSchema = z.object({
+  engine: z.enum(["manim", "librosa"]),
+  sceneType: z.enum(["title_card", "equation", "number_line"]).optional(),
+  title: z.string().max(120).optional(),
+  text: z.string().max(240).optional(),
+  equation: z.string().max(160).optional(),
+  numberValue: z.number().min(-5).max(5).optional(),
+  audioBase64: z.string().max(28 * 1024 * 1024).optional(),
+  audioFormat: z.enum(["wav", "mp3", "flac", "ogg", "m4a"]).optional(),
+});
+export const submitEngineJob = server.tool({
+  name: "submit_engine_job",
+  description: "Submit a constrained Python job. Use engine=manim with sceneType title_card, equation, or number_line; or engine=librosa with base64 audio and audioFormat. Arbitrary Python/shell code and remote URLs are not accepted.",
+  inputSchema: submitEngineJobSchema,
+}, async (params) => {
+  try {
+    const body: Record<string, unknown> = { engine: params.engine };
+    if (params.engine === "manim") Object.assign(body, { scene_type: params.sceneType ?? "title_card", title: params.title ?? "Mathematical idea", text: params.text ?? "", equation: params.equation ?? "", number_value: params.numberValue ?? 1 });
+    else {
+      if (!params.audioBase64 || !params.audioFormat) return { isError: true, content: [{ type: "text" as const, text: "For librosa, provide audioBase64 and audioFormat. Maximum decoded audio size is 20 MB." }] };
+      Object.assign(body, { audio_base64: params.audioBase64, audio_format: params.audioFormat });
+    }
+    const job = await callEngineWorker("/v1/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { content: [{ type: "text" as const, text: JSON.stringify({ jobId: job.job_id, engine: job.engine, status: job.status, statusTool: "get_engine_job_status", outputTool: "get_engine_job_output" }, null, 2) }] };
+  } catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not submit Python engine job: ${(error as Error).message}` }] }; }
+});
+const engineJobIdSchema = z.object({ jobId: z.string().uuid() });
+export const getEngineJobStatus = server.tool({
+  name: "get_engine_job_status",
+  description: "Get status/progress for a Manim or librosa worker job. Completed librosa jobs include beat/onset analysis JSON.",
+  inputSchema: engineJobIdSchema,
+}, async ({ jobId }) => {
+  try { const job = await callEngineWorker(`/v1/jobs/${jobId}`); return { content: [{ type: "text" as const, text: JSON.stringify(job, null, 2) }] }; }
+  catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not read engine job: ${(error as Error).message}` }] }; }
+});
+export const getEngineJobOutput = server.tool({
+  name: "get_engine_job_output",
+  description: "Retrieve completed librosa analysis JSON or a 15-minute signed download URL for a rendered Manim MP4. Set PUBLIC_MCP_BASE_URL for an absolute URL.",
+  inputSchema: engineJobIdSchema,
+}, async ({ jobId }) => {
+  try {
+    const job = await callEngineWorker(`/v1/jobs/${jobId}`);
+    if (job.status !== "completed") return { isError: true, content: [{ type: "text" as const, text: `Job is ${job.status}; call get_engine_job_status again after it completes.` }] };
+    if (job.output_kind === "json") return { content: [{ type: "text" as const, text: JSON.stringify(job.result, null, 2) }] };
+    const secret = process.env.ENGINE_DOWNLOAD_SECRET ?? process.env.PYTHON_WORKER_TOKEN;
+    if (!secret) throw new Error("Set ENGINE_DOWNLOAD_SECRET to sign secure MP4 download links.");
+    const expires = Math.floor(Date.now() / 1000) + 900;
+    const signature = engineDownloadSignature(jobId, expires, secret);
+    const base = process.env.PUBLIC_MCP_BASE_URL?.replace(/\/+$/, "");
+    const path = `/engine-jobs/${jobId}/output?expires=${expires}&signature=${signature}`;
+    return { content: [{ type: "text" as const, text: JSON.stringify({ jobId, fileName: job.file_name ?? "manim-render.mp4", downloadUrl: base ? `${base}${path}` : path, expiresInSeconds: 900 }, null, 2) }] };
+  } catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not retrieve engine output: ${(error as Error).message}` }] }; }
+});
+server.get("/engine-jobs/:jobId/output", async (c) => {
+  const jobId = c.req.param("jobId");
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)) return c.text("Invalid job ID.", 400);
+  const expires = Number(c.req.query("expires"));
+  const signature = c.req.query("signature") ?? "";
+  const secret = process.env.ENGINE_DOWNLOAD_SECRET ?? process.env.PYTHON_WORKER_TOKEN ?? "";
+  const now = Math.floor(Date.now() / 1000);
+  if (!secret || !Number.isSafeInteger(expires) || expires < now || expires > now + 901 || !/^[a-f0-9]{64}$/i.test(signature)) return c.text("Download link is invalid or expired.", 403);
+  const expected = engineDownloadSignature(jobId, expires, secret);
+  if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) return c.text("Download link is invalid or expired.", 403);
+  try {
+    const { baseUrl, token } = getEngineWorkerConfig();
+    const upstream = await fetch(`${baseUrl}/v1/jobs/${jobId}/output`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60000) });
+    if (!upstream.ok || !upstream.body) return c.text("Engine output is unavailable or expired.", upstream.status === 404 ? 404 : 502);
+    c.header("Content-Type", upstream.headers.get("content-type") ?? "video/mp4");
+    c.header("Content-Disposition", upstream.headers.get("content-disposition") ?? `attachment; filename="manim-${jobId}.mp4"`);
+    c.header("Cache-Control", "private, no-store");
+    return c.body(upstream.body);
+  } catch (error) { return c.text(`Could not proxy engine output: ${(error as Error).message}`, 502); }
+});
 
 // --- Video rendering and export tools ---
 const renderVideoSchema = z.object({

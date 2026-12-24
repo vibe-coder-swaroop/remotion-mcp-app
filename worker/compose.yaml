@@ -1,0 +1,29 @@
+services:
+  python-engine-worker:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8010:8010"
+    environment:
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:?Set a random 32+ character WORKER_API_TOKEN}
+      WORKER_DATA_DIR: /data/jobs
+      WORKER_MAX_ACTIVE_JOBS: "2"
+    volumes:
+      - engine_jobs:/data/jobs
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 3g
+    cpus: 2.0
+    networks:
+      - worker_internal
+volumes:
+  engine_jobs:
+networks:
+  worker_internal:
+    internal: true

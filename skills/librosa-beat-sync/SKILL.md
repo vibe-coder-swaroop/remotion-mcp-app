@@ -8,7 +8,7 @@ description: Analyze music tempo, beat and onset timestamps, phrase boundaries, 
 Use when edits should follow music, rhythm, percussion, voice activity, onsets, tempo changes, or musical sections.
 
 ## Engine
-librosa is a Python library for audio and music analysis: https://github.com/librosa/librosa . It is ISC-licensed. This hosted MCP does not run Python/librosa by default; use an available Python worker or create a Remotion-native fallback based on user-supplied timing cues.
+librosa is a Python library for audio and music analysis: https://github.com/librosa/librosa . It is ISC-licensed. Use `submit_engine_job` with `engine=librosa`, base64 audio, and a supported audio format (`wav`, `mp3`, `flac`, `ogg`, `m4a`; max 20 MB). Poll `get_engine_job_status`, then call `get_engine_job_output` for tempo, beat, and onset timestamps. Analysis is limited to 240 seconds. If the worker is not configured, use a Remotion-native fallback based on user-supplied timing cues.
 
 ## Analysis workflow
 1. Load the source audio without changing its duration. Record sample rate, channel handling, and offset.

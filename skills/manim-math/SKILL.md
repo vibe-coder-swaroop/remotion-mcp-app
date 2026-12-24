@@ -19,7 +19,7 @@ Use Manim Community Edition (ManimCE) as the default maintained Python engine: h
 6. Render at preview quality first, inspect labels and formula clipping, then render final quality.
 
 ## External execution
-Manim and its Python/LaTeX/FFmpeg requirements are not installed in this hosted MCP process. If the connected agent has a Manim worker or local execution tool, create a self-contained .py scene and render it there. Otherwise, reproduce the mathematical animation natively in Remotion and do not claim Manim was executed. A typical ManimCE command is: manim -pqh scene.py SceneName.
+Call `submit_engine_job` with `engine=manim` for the supported fixed templates (`title_card`, `equation`, and `number_line`), poll `get_engine_job_status`, and retrieve the MP4 with `get_engine_job_output`. The worker does not accept arbitrary Python source. For complex scenes, author the animation natively in Remotion or use a separately trusted Manim environment.
 
 ## Delivery
 Return the MP4 path or URL from the external renderer, plus the source scene. For a Remotion-native fallback, place each conceptual section in a Sequence and keep all animation frame-driven.

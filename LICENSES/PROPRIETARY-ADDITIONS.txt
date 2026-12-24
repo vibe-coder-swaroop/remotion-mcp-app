@@ -1,0 +1,7 @@
+PROPRIETARY ADDITIONS NOTICE
+
+Copyright (c) 2026 Swroop. All rights reserved.
+
+This notice applies only to the new, standalone original files introduced for the Python engine worker and its original adapter code, specifically files under `worker/` and `skills/lemo-opuscar.ts`, `skills/lemo-opuscar-catalog.ts`, and `skills/lemo-opuscar-guides.ts`, to the extent those files contain original project-authored code. It does not apply to: (1) files inherited from mcp-use/remotion-mcp-app or otherwise covered by the root MIT LICENSE; (2) bundled Lemo-Opuscar catalog/style-guide material, which retains its upstream licenses; or (3) third-party dependencies, assets, fonts, models, music, or media.
+
+No rights are granted under this notice to excluded material. If this notice conflicts with a third-party license, the third-party license controls for that material.

@@ -1,23 +1,27 @@
 # Third-party integration and licensing notes
 
-This repository is MIT-licensed. The following projects are referenced by original skill guides; their source code and prompt libraries are not copied into this repository unless a future change explicitly documents that reuse.
+The root `LICENSE` remains MIT for inherited mcp-use Remotion MCP code and existing MIT-licensed files. This repository is a public fork and cannot be relicensed wholesale as proprietary without overriding upstream rights. New standalone original worker files are separately covered by `LICENSES/PROPRIETARY-ADDITIONS.txt`. Third-party content always retains its own license.
 
 | Project | Upstream | License / boundary | Integration approach |
 |---|---|---|---|
-| Lemo-Opuscar | https://github.com/lemomo-ai/lemo-opuscar | Code is MIT; from v2.0.0, style guides and prompts are CC BY-NC 4.0; demo films/assets have separate terms. | Link to the style gallery and use original high-level style directions. Do not redistribute the restricted prompts or style-guide text from this MIT repository. |
-| Manim Community | https://github.com/ManimCommunity/manim | MIT | Optional external Python renderer; no Manim runtime is installed in the hosted Node process. |
-| PixelFx | https://github.com/BigTwoFly/PixelFx | MIT | Original skill guide plus Canvas/SVG fallback; upstream library can be used in a separate agent workspace. |
-| librosa | https://github.com/librosa/librosa | ISC | Optional Python audio-analysis worker; return beat/onset timestamps to Remotion as JSON. |
-| Video ShotCraft | https://github.com/Vincentwei1021/video-shotcraft | Apache-2.0 | Original Remotion shot guidance. If upstream code is later copied, preserve its LICENSE and NOTICE requirements. |
-| MCP for Blender | https://github.com/ahujasid/mcp-for-blender | GPL-3.0 | Keep as a separately installed MCP server. Do not combine its implementation with this MIT codebase. |
-| React Three Rapier | https://github.com/pmndrs/react-three-rapier | MIT | Install as a compatible React Three Fiber dependency for in-project 3D/physics compositions. |
+| Lemo-Opuscar | https://github.com/lemomo-ai/lemo-opuscar | File-specific: code/catalog data MIT; `STYLE.md` and other Markdown docs CC BY-NC 4.0; demo films/posters/stills CC BY 4.0 subject to exclusions; third-party material retains its own terms. | All 99 official `STYLE.md` guides and catalog are bundled under `third_party/lemo-opuscar/`. Preserve upstream LICENSE, credit, CC BY-NC 4.0 notice and modification statement. No demo film/media assets are copied. Commercial use/redistribution of docs beyond upstream's additional permission requires a separate commercial license. |
+| Manim Community | https://github.com/ManimCommunity/manim | MIT | Optional Python worker uses fixed ManimCE scene templates; arbitrary user Python is not executed. |
+| PixelFx | https://github.com/BigTwoFly/PixelFx | MIT | Original skill guide plus Canvas/SVG fallback; upstream library remains external. |
+| librosa | https://github.com/librosa/librosa | ISC | Python worker returns beat/onset timestamps and tempo estimates to Remotion as JSON. |
+| Video ShotCraft | https://github.com/Vincentwei1021/video-shotcraft | Apache-2.0 | Original Remotion shot guidance; preserve LICENSE/NOTICE if upstream code is later copied. |
+| MCP for Blender | https://github.com/ahujasid/mcp-for-blender | GPL-3.0 | Keep as a separately installed MCP server; do not merge its implementation into this codebase. |
+| React Three Rapier | https://github.com/pmndrs/react-three-rapier | MIT | Installed React Three packages provide in-project 3D/physics compositions. |
+
+## Lemo-Opuscar attribution
+
+The bundled catalog and 99 style guides originate from `lemomo-ai/lemo-opuscar` (upstream main branch, retrieved 2026-12-24). Credit as **“Lemo-Opuscar by Lemomo (LemoLab)”**, link https://github.com/lemomo-ai/lemo-opuscar, identify **CC BY-NC 4.0** for the guides, and state if modified. The original upstream `LICENSE` is preserved at `third_party/lemo-opuscar/LICENSE`. Style guides are not relicensed under this repository's root MIT license or proprietary additions notice.
+
+The user has stated that permission to use Lemo-Opuscar was obtained. Keep a copy of any separate written commercial/redistribution permission with project records; the upstream license still governs unless that permission expressly supersedes it.
 
 ## Execution boundaries
 
-- Remotion and React Three Fiber/Rapier are available to compositions compiled by this server. WebGL availability and software-rendering performance still depend on the deployment host.
-- Manim and librosa require a Python worker or a client-side execution tool. If none is connected, use the documented Remotion-native fallback and do not claim the external engine ran.
-- Blender requires a separate Blender installation and Blender MCP connection. The hosted MCP cannot access a user's local Blender process by itself.
-- PixelFx and Video ShotCraft are external reference libraries; the skill guides do not claim that their entire upstream catalogs have been vendored.
-- Lemo-Opuscar's restricted style prompts are not bundled. Users should review upstream license terms before redistributing or commercially reusing its documentation.
-
-Always check the upstream license at the exact version being reused, include required notices, and record asset/font/music/model credits in the delivered film.
+- ManimCE and librosa run in a separate FastAPI worker, not in the Node MCP process. Set `PYTHON_WORKER_URL` and `PYTHON_WORKER_TOKEN`; see `worker/README.md`.
+- The worker accepts structured Manim templates and base64 audio only. It does not accept arbitrary scripts, shell commands, or remote URLs.
+- Blender still requires a separate Blender installation and Blender MCP connection.
+- Remotion consumes the Manim MP4/timing JSON; final MP4 export remains available through `render_video` (local or Lambda).
+- Third-party fonts, music, footage, models, photographs, maps, trademarks and character designs retain their original terms.

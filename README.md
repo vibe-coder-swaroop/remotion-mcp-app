@@ -125,6 +125,13 @@ The guides are authored for this MCP and are available to any compatible agent t
 
 See [THIRD_PARTY_INTEGRATIONS.md](./THIRD_PARTY_INTEGRATIONS.md) for upstream links, compatibility, and license boundaries.
 
+
+## Lemo-Opuscar styles and Python engines
+
+- `list_film_styles` searches all 99 bundled Lemo-Opuscar styles; `get_film_style` loads the complete upstream style guide and attribution. The bundled guides remain CC BY-NC 4.0; see `third_party/lemo-opuscar/LICENSE`.
+- `submit_engine_job`, `get_engine_job_status`, and `get_engine_job_output` connect to a separate Python worker for constrained ManimCE previews and librosa beat/onset analysis. See [`worker/README.md`](./worker/README.md) for Docker setup and required environment variables.
+- Use the returned Manim MP4 as a Remotion asset, then export the final composition with `render_video`.
+
 ## Local development
 
 ### Prerequisites
