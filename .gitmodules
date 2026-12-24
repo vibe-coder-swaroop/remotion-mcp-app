@@ -1,0 +1,21 @@
+[submodule "upstream/lemo-opuscar"]
+	path = upstream/lemo-opuscar
+	url = https://github.com/lemomo-ai/lemo-opuscar.git
+[submodule "upstream/manim"]
+	path = upstream/manim
+	url = https://github.com/ManimCommunity/manim.git
+[submodule "upstream/pixelfx"]
+	path = upstream/pixelfx
+	url = https://github.com/patch-gg/pixelfx.git
+[submodule "upstream/librosa"]
+	path = upstream/librosa
+	url = https://github.com/librosa/librosa.git
+[submodule "upstream/video-shotcraft"]
+	path = upstream/video-shotcraft
+	url = https://github.com/Vincentwei1021/video-shotcraft.git
+[submodule "upstream/mcp-for-blender"]
+	path = upstream/mcp-for-blender
+	url = https://github.com/ahujasid/mcp-for-blender.git
+[submodule "upstream/react-three-rapier"]
+	path = upstream/react-three-rapier
+	url = https://github.com/pmndrs/react-three-rapier.git
