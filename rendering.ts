@@ -4,11 +4,12 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import os from "node:os";
 import path from "node:path";
+import type { AwsRegion } from "@remotion/lambda/client";
 import type { SessionProjectState } from "./utils.js";
 
 type RenderMode = "local" | "lambda";
 type RenderStatus = "queued" | "preparing" | "rendering" | "finalizing" | "completed" | "failed";
-type LambdaJob = { region: string; functionName: string; bucketName: string; renderId: string };
+type LambdaJob = { region: AwsRegion; functionName: string; bucketName: string; renderId: string };
 type RenderJob = { id: string; mode: RenderMode; status: RenderStatus; progress: number; fileName: string; createdAt: number; updatedAt: number; outputPath: string; error?: string; lambda?: LambdaJob; polling: boolean };
 const jobs = new Map<string, RenderJob>();
 const JOB_TTL_MS = 24 * 60 * 60 * 1000;
@@ -89,10 +90,11 @@ async function runLocal(job: RenderJob, project: SessionProjectState): Promise<v
 async function runLambda(job: RenderJob, project: SessionProjectState): Promise<void> {
   let tempDir: string | undefined;
   try {
-    const region = process.env.REMOTION_LAMBDA_REGION;
+    const regionValue = process.env.REMOTION_LAMBDA_REGION;
     const functionName = process.env.REMOTION_LAMBDA_FUNCTION_NAME;
     const bucketName = process.env.REMOTION_LAMBDA_BUCKET_NAME;
-    if (!region || !functionName || !bucketName) throw new Error("Lambda mode requires REMOTION_LAMBDA_REGION, REMOTION_LAMBDA_FUNCTION_NAME, and REMOTION_LAMBDA_BUCKET_NAME. Configure AWS credentials through the standard AWS SDK credential chain.");
+    if (!regionValue || !functionName || !bucketName) throw new Error("Lambda mode requires REMOTION_LAMBDA_REGION, REMOTION_LAMBDA_FUNCTION_NAME, and REMOTION_LAMBDA_BUCKET_NAME. Configure AWS credentials through the standard AWS SDK credential chain.");
+    const region = regionValue as AwsRegion;
     job.status = "preparing"; touch(job);
     const files = await materializeProject(project); tempDir = files.tempDir;
     const { deploySite } = await import("@remotion/lambda");
@@ -125,7 +127,8 @@ export async function getRenderStatus(jobId: string): Promise<RenderJob | null> 
   if (job.mode === "lambda" && job.status === "rendering" && job.lambda && !job.polling) {
     job.polling = true;
     try {
-      const { getRenderProgress, downloadMedia } = await import("@remotion/lambda/client");
+      const { getRenderProgress } = await import("@remotion/lambda/client");
+      const { downloadMedia } = await import("@remotion/lambda");
       const progress = await getRenderProgress({ region: job.lambda.region, functionName: job.lambda.functionName, renderId: job.lambda.renderId, bucketName: job.lambda.bucketName });
       updateProgress(job, 30 + progress.overallProgress * 69, "rendering");
       if (progress.fatalErrorEncountered) throw new Error(JSON.stringify(progress.errors || "Remotion Lambda render failed."));
