@@ -21,9 +21,10 @@ services:
     mem_limit: 3g
     cpus: 2.0
     networks:
-      - worker_internal
+      - worker
 volumes:
   engine_jobs:
 networks:
-  worker_internal:
-    internal: true
+  # Not `internal`: Docker does not publish ports on internal networks, so the MCP server could not reach 127.0.0.1:8010.
+  # Job code has no network either way, because worker/sandbox.py denies socket().
+  worker:

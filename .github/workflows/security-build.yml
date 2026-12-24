@@ -9,11 +9,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   audit-and-build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # the lockfile sync step pushes to the branch
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,22 +37,42 @@ jobs:
       - run: npm run security:audit
       - run: npm run typecheck
       - run: npm run build
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+
+  python-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - name: Validate Python worker syntax
-        run: python -m compileall -q worker
-      - name: Install lightweight worker test dependencies
-        run: python -m pip install fastapi==0.168.4 pydantic==2.11.4
-      - name: Test worker request validation
-        run: python -m unittest discover -s worker/tests -v
-      - name: Install Python native build prerequisites for dependency resolution
+          python-version: "3.13" # librosa 1.1 needs it
+          cache: pip
+          cache-dependency-path: worker/requirements*.txt
+      - name: Install native libraries, ffmpeg and LaTeX
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libcairo2-dev libpango1.0-dev pkg-config build-essential
+          sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev libpango1.0-dev pkg-config build-essential libffi-dev texlive-latex-extra texlive-fonts-recommended dvisvgm
+      - run: python -m pip install -r worker/requirements.txt -r worker/requirements-dev.txt
+      - name: Run Manim and librosa in the sandbox (a missing engine fails the job)
+        run: python -m unittest discover -s worker/tests -v
+        env:
+          REQUIRE_ENGINES: "1"
       - name: Audit Python worker dependencies
         run: |
           python -m pip install pip-audit
-          # Pillow 13.0.0 is a transitive Manim dependency. CVE-2026-137940 has no patched PyPI release as of 2026-12-24; the worker accepts no image uploads and does not call ImageMath. Remove this exception as soon as Pillow 13.1.0+ is released.
+          # CVE-2026-137940 (Pillow 13.0.0, ImageMath): no patched PyPI release as of 2026-12-24. Manim scenes can reach
+          # Pillow, but scene code already runs confined by worker/sandbox.py, so the flaw gives it nothing extra.
+          # Remove this exception as soon as Pillow 13.1.0+ is released.
           pip-audit -r worker/requirements.txt --ignore-vuln CVE-2026-137940
+
+  worker-container:
+    runs-on: ubuntu-latest
+    env:
+      WORKER_API_TOKEN: ci-only-token-that-is-never-deployed-0000
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the hardened container
+        run: docker compose -f worker/compose.yaml up -d --build --wait --wait-timeout 180
+      - name: Render and analyse through the published port
+        run: python3 worker/tests/smoke.py
+      - if: failure()
+        run: docker compose -f worker/compose.yaml logs

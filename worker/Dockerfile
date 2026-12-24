@@ -1,10 +1,12 @@
-FROM python:3.11-slim
+# librosa 1.1, the release pinned in upstream/librosa, needs Python 3.13
+FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libcairo2-dev libpango1.0-dev pkg-config build-essential libffi-dev texlive-latex-extra texlive-fonts-recommended dvisvgm && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py .
+COPY app.py jobs.py sandbox.py ./
+COPY engines ./engines
 RUN useradd --system --uid 10001 --create-home worker && mkdir -p /data/jobs && chown -R worker:worker /app /data
 USER 10001:10001
 EXPOSE 8010
