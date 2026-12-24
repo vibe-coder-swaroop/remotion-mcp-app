@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 app = FastAPI(title="Remotion Python Engine Worker", version="1.0.0", docs_url=None, redoc_url=None)
 bearer = HTTPBearer(auto_error=False)
-DATA_DIR = Path(os.getenv("WORKER_DATA_DIR", "/data/jobs")); DATA_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR = Path(os.getenv("WORKER_DATA_DIR", str(Path(__file__).resolve().parent / "data" / "jobs"))); DATA_DIR.mkdir(parents=True, exist_ok=True)
 MAX_AUDIO_BYTES = 20 * 1024 * 1024
 MAX_ACTIVE = int(os.getenv("WORKER_MAX_ACTIVE_JOBS", "2"))
 JOB_TTL_SECONDS = 6 * 60 * 60
