@@ -10,6 +10,7 @@ import { RULE_REMOTION_TRANSITIONS } from "./rules/remotion-transitions.js";
 import { RULE_REMOTION_TEXT_ANIMATIONS } from "./rules/remotion-text-animations.js";
 import { RULE_REMOTION_TRIMMING } from "./rules/remotion-trimming.js";
 import { getRenderDownload, getRenderStatus, renderDownloadUrl, startRender } from "./rendering.js";
+import { VIDEO_SKILL_CATALOG, VIDEO_SKILLS, VIDEO_SKILL_IDS } from "./skills/index.js";
 import {
   DEFAULT_META,
   compileAndRespondWithProject,
@@ -78,23 +79,42 @@ export const ruleRemotionTrimming = server.tool(
   async () => ({ content: [{ type: "text", text: RULE_REMOTION_TRIMMING }] })
 );
 
+// --- Cross-agent creative video skills ---
+
+export const listVideoSkills = server.tool(
+  {
+    name: "list_video_skills",
+    description: "List all specialized video-production skills available to every connected MCP client, including their engines and execution requirements.",
+  },
+  async () => ({ content: [{ type: "text" as const, text: JSON.stringify(VIDEO_SKILL_CATALOG, null, 2) }] })
+);
+
+export const getVideoSkill = server.tool(
+  {
+    name: "get_video_skill",
+    description: "Load the complete workflow for a specialized video skill before creating a film, math animation, pixel effect, beat edit, motion-graphics shot, Blender scene, or physics-driven 3D scene.",
+    inputSchema: z.object({ skillId: z.enum(VIDEO_SKILL_IDS).describe("Skill identifier returned by list_video_skills.") }),
+  },
+  async ({ skillId }) => ({ content: [{ type: "text" as const, text: VIDEO_SKILLS[skillId] }] })
+);
+
 // --- Video tool ---
 
 const projectVideoSchema = z.object({
-  title: z.string().optional().default(DEFAULT_META.title),
-  compositionId: z.string().optional().default(DEFAULT_META.compositionId),
-  width: z.number().optional().default(DEFAULT_META.width),
-  height: z.number().optional().default(DEFAULT_META.height),
-  fps: z.number().optional().default(DEFAULT_META.fps),
-  durationInFrames: z.number().optional().default(DEFAULT_META.durationInFrames),
-  entryFile: z.string().optional().default("/src/Video.tsx"),
-  files: z.record(z.string(), z.string()),
+  title: z.string().max(200).optional().default(DEFAULT_META.title),
+  compositionId: z.string().min(1).max(128).optional().default(DEFAULT_META.compositionId),
+  width: z.number().int().min(1).max(7680).optional().default(DEFAULT_META.width),
+  height: z.number().int().min(1).max(4320).optional().default(DEFAULT_META.height),
+  fps: z.number().min(1).max(120).optional().default(DEFAULT_META.fps),
+  durationInFrames: z.number().int().min(1).max(216000).optional().default(DEFAULT_META.durationInFrames),
+  entryFile: z.string().min(1).max(512).optional().default("/src/Video.tsx"),
+  files: z.record(z.string().max(512), z.string().max(25 * 1024 * 1024)),
   defaultProps: z.record(z.string(), z.unknown()).optional().default({}),
   inputProps: z.record(z.string(), z.unknown()).optional().default({}),
 });
 
 const createVideoSchema = z.object({
-  files: z.string().describe(
+  files: z.string().max(30 * 1024 * 1024).describe(
     'REQUIRED. A JSON string of {path: code} mapping file paths to source code. Example: \'{"\/src\/Video.tsx":"import {AbsoluteFill} from \\"remotion\\";\\nexport default function Video(){return <AbsoluteFill\/>;}"}\'. For edits, only include changed files — unchanged files are kept from the previous call.'
   ),
   entryFile: z.string().optional().describe('Entry file path (default: "/src/Video.tsx"). Must match a key in files.'),
@@ -132,8 +152,10 @@ export const createVideo = server.tool(
     const sessionId =
       caller?.conversationId ??
       caller?.subject ??
-      ctx.request?.header("mcp-session-id") ??
-      "anonymous";
+      ctx.request?.header("mcp-session-id");
+    if (!sessionId) {
+      return failProject("This MCP client did not provide a stable session identity. Reconnect using a client that supports MCP session IDs so projects cannot be shared between unrelated callers.");
+    }
 
     // Parse files from JSON string
     let files: Record<string, string>;
@@ -150,12 +172,27 @@ export const createVideo = server.tool(
     if (Object.keys(files).length === 0) {
       return failProject('files must contain at least one file entry.');
     }
+    if (Object.keys(files).length > 250) {
+      return failProject("The project exceeds the 250-file limit.");
+    }
+    const incomingBytes = Object.values(files).reduce((sum, source) => sum + (typeof source === "string" ? Buffer.byteLength(source, "utf8") : 0), 0);
+    if (incomingBytes > 25 * 1024 * 1024) {
+      return failProject("The project exceeds the 25 MB source limit.");
+    }
 
     // Merge with previous session state (if any)
     const previous = getSessionProject(sessionId);
     const mergedFiles = previous
       ? { ...previous.files, ...files }
       : files;
+    const mergedEntries = Object.entries(mergedFiles);
+    if (mergedEntries.length > 250) {
+      return failProject("The merged project exceeds the 250-file limit.");
+    }
+    const mergedBytes = mergedEntries.reduce((sum, [, source]) => sum + Buffer.byteLength(source, "utf8"), 0);
+    if (mergedBytes > 25 * 1024 * 1024) {
+      return failProject("The merged project exceeds the 25 MB source limit.");
+    }
 
     const project = {
       title: rawParams.title ?? previous?.title,
@@ -196,7 +233,8 @@ export const renderVideo = server.tool({
   inputSchema: renderVideoSchema,
 }, async (params, ctx) => {
   const caller = ctx.client.user();
-  const sessionId = caller?.conversationId ?? caller?.subject ?? ctx.request?.header("mcp-session-id") ?? "anonymous";
+  const sessionId = caller?.conversationId ?? caller?.subject ?? ctx.request?.header("mcp-session-id");
+  if (!sessionId) return { isError: true, content: [{ type: "text" as const, text: "This MCP client did not provide a stable session identity. Reconnect using MCP session IDs before rendering." }] };
   const project = getSessionProject(sessionId);
   if (!project) return { isError: true, content: [{ type: "text" as const, text: "No video project exists in this session. Call create_video first." }] };
   try {

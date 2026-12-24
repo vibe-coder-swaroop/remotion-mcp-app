@@ -12,6 +12,7 @@ type LambdaJob = { region: string; functionName: string; bucketName: string; ren
 type RenderJob = { id: string; mode: RenderMode; status: RenderStatus; progress: number; fileName: string; createdAt: number; updatedAt: number; outputPath: string; error?: string; lambda?: LambdaJob; polling: boolean };
 const jobs = new Map<string, RenderJob>();
 const JOB_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_CONCURRENT_RENDERS = 2;
 function outputDirectory(): string { return path.resolve(process.env.REMOTION_OUTPUT_DIR || path.join(os.tmpdir(), "remotion-mcp-renders")); }
 function safeFileName(value?: string): string {
   const base = (value || "remotion-video.mp4").split(/[\\/]/).pop() || "remotion-video.mp4";
@@ -110,6 +111,10 @@ async function runLambda(job: RenderJob, project: SessionProjectState): Promise<
 }
 export async function startRender(project: SessionProjectState, mode: RenderMode, requestedFileName?: string): Promise<RenderJob> {
   await pruneJobs();
+  const activeJobs = [...jobs.values()].filter((job) => ["queued", "preparing", "rendering", "finalizing"].includes(job.status)).length;
+  if (activeJobs >= MAX_CONCURRENT_RENDERS) {
+    throw new Error(`The server is already running ${MAX_CONCURRENT_RENDERS} renders. Wait for one to finish before starting another.`);
+  }
   const id = randomUUID(); const fileName = safeFileName(requestedFileName || `${project.title}.mp4`);
   const directory = outputDirectory(); await mkdir(directory, { recursive: true });
   const job: RenderJob = { id, mode, status: "queued", progress: 0, fileName, createdAt: Date.now(), updatedAt: Date.now(), outputPath: path.join(directory, `${id}.mp4`), polling: false };

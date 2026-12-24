@@ -78,7 +78,7 @@ function normalizeVirtualPath(filePath: string): string {
 }
 
 function normalizeFileMap(files: Record<string, string>): Record<string, string> {
-  const normalizedFiles: Record<string, string> = {};
+  const normalizedFiles: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [rawFilePath, contents] of Object.entries(files)) {
     if (typeof contents !== "string") {
       throw new Error(`File \"${rawFilePath}\" must be a string.`);
@@ -313,6 +313,13 @@ async function compileProjectBundle(files: Record<string, string>, entryFile: st
 function validatePositiveNumber(name: string, value: number): string | null {
   if (!Number.isFinite(value) || value <= 0) {
     return `${name} must be a positive number.`;
+  }
+  const limits: Record<string, number> = { width: 7680, height: 4320, fps: 120, durationInFrames: 216000 };
+  if (value > (limits[name] ?? Number.MAX_SAFE_INTEGER)) {
+    return `${name} exceeds the supported maximum of ${limits[name]}.`;
+  }
+  if (name !== "fps" && !Number.isInteger(value)) {
+    return `${name} must be an integer.`;
   }
   return null;
 }

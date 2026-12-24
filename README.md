@@ -102,6 +102,29 @@ The Remotion Player View is what makes this an MCP App rather than a plain MCP s
 - Fullscreen mode
 - Error display with compilation error details
 
+## Creative video skills for every connected agent
+
+The MCP exposes two discovery tools in addition to the Remotion rule tools:
+
+- `list_video_skills` — lists all production disciplines and their runtime requirements.
+- `get_video_skill` — returns the complete workflow for the selected skill.
+
+Available skills:
+
+| Skill | What it enables | Runtime |
+|---|---|---|
+| Film direction and visual styles | Cinematic direction, documentary, illustration, game, data, and 99-style exploration | Remotion-native; Lemo-Opuscar is a linked reference |
+| Manim math | Visual proofs, equations, geometry, and 3Blue1Brown-inspired explanations | External ManimCE worker or Remotion fallback |
+| PixelFx | Pixel-art effects, VFX, sprite animation, and sprite sheets | Canvas/SVG or optional upstream PixelFx workspace |
+| librosa beat sync | Tempo, onset, beat maps, phrase-aware cuts, and music synchronization | External Python/librosa worker; Remotion consumes timing data |
+| Video ShotCraft | Product promos, shot recipes, parallax, kinetic type, and sound design | Remotion-native original shot components |
+| Blender 3D | Procedural modeling, rigging, materials, lighting, and offline rendering | Separate Blender MCP connection required |
+| React Three Rapier | Three.js scenes, rigid bodies, colliders, joints, and physics-driven shots | Installed React Three Fiber/Rapier runtime |
+
+The guides are authored for this MCP and are available to any compatible agent through the same server. They explain which capabilities run inside the hosted server and which require a separately connected tool or worker; the server does not pretend that Blender, Manim, or librosa are installed when they are not.
+
+See [THIRD_PARTY_INTEGRATIONS.md](./THIRD_PARTY_INTEGRATIONS.md) for upstream links, compatibility, and license boundaries.
+
 ## Local development
 
 ### Prerequisites

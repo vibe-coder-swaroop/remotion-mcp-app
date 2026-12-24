@@ -19,6 +19,13 @@ Call these tools to learn specific Remotion topics:
 - **render_video** — Render the current project as an MP4 using local or lambda mode
 - **get_render_status** — Poll render progress and retrieve the MP4 download URL when complete
 
+## Specialized Video Skills
+
+- list_video_skills — List the seven specialized production workflows available to every connected AI agent.
+- get_video_skill — Load the complete instructions for film styles, Manim math, PixelFx pixel art, librosa beat sync, Video ShotCraft motion graphics, Blender 3D, or React Three Rapier physics.
+
+Call list_video_skills first, then get_video_skill with the selected skill ID before building the composition. Some engines require a separate local or Python worker; the skill explains the execution boundary and provides a Remotion-native fallback.
+
 ## Quick Start
 
 1. Call **rule_react_code** for the project format reference and exact tool call shape
