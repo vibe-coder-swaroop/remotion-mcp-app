@@ -2,12 +2,14 @@ services:
   python-engine-worker:
     build: .
     restart: unless-stopped
+    init: true # reaps the orphans of killed engine processes
     ports:
       - "127.0.0.1:8010:8010"
     environment:
       WORKER_API_TOKEN: ${WORKER_API_TOKEN:?Set a random 32+ character WORKER_API_TOKEN}
       WORKER_DATA_DIR: /data/jobs
       WORKER_MAX_ACTIVE_JOBS: "2"
+      WORKER_JOB_MEMORY_MB: "1400" # per job; two of them fit mem_limit
     volumes:
       - engine_jobs:/data/jobs
     read_only: true

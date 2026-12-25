@@ -3,7 +3,8 @@
 Three unprivileged kernel mechanisms are applied, then the target command is exec'd:
 
 * Landlock: the filesystem is invisible except for read-only runtime paths and one writable job directory.
-* seccomp:  socket(), ptrace, signals to other processes, io_uring, namespaces, mounts... fail with EPERM.
+* seccomp:  socket(), ptrace, signals to other processes, leaving the job's process group or session, io_uring,
+            namespaces, mounts... fail with EPERM.
 * rlimits:  CPU seconds, address space, file size, open files and process count.
 
 All restrictions are inherited by every descendant (LaTeX, dvisvgm, ffmpeg). None needs root or extra
@@ -15,15 +16,15 @@ import argparse, ctypes, os, platform, resource, struct, sys
 EX_CONFIG = 78
 _libc = ctypes.CDLL(None, use_errno=True)
 PR_SET_NO_NEW_PRIVS, PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 38, 22, 2
-READ, READ_EXEC, FILE_BITS = (1 << 2) | (1 << 3), 1 | (1 << 2) | (1 << 3), 1 | (1 << 1) | (1 << 2) | (1 << 14)
+READ_EXEC, FILE_BITS = 1 | (1 << 2) | (1 << 3), 1 | (1 << 1) | (1 << 2) | (1 << 14)
 
-# syscall numbers: denied with EPERM
+# syscall numbers: denied with EPERM. setpgid and setsid are here so that nothing can outlive a cancelled job.
 _DENY = {
-    "x86_64": (0xC000003E, dict(socket=41, kill=62, ptrace=101, mount=165, tkill=200, tgkill=234, add_key=248, keyctl=250, unshare=272,
-                                perf_event_open=298, setns=308, process_vm_readv=310, process_vm_writev=311, bpf=321, userfaultfd=323,
+    "x86_64": (0xC000003E, dict(socket=41, kill=62, ptrace=101, setpgid=109, setsid=112, mount=165, tkill=200, tgkill=234, add_key=248, keyctl=250,
+                                unshare=272, perf_event_open=298, setns=308, process_vm_readv=310, process_vm_writev=311, bpf=321, userfaultfd=323,
                                 pidfd_send_signal=424, io_uring_setup=425, pidfd_open=434)),
-    "aarch64": (0xC00000B7, dict(mount=40, unshare=97, ptrace=117, kill=129, tkill=130, tgkill=131, socket=198, add_key=217, keyctl=219,
-                                 perf_event_open=241, setns=268, process_vm_readv=270, process_vm_writev=271, bpf=280, userfaultfd=282,
+    "aarch64": (0xC00000B7, dict(mount=40, unshare=97, ptrace=117, kill=129, tkill=130, tgkill=131, setpgid=154, setsid=157, socket=198, add_key=217,
+                                 keyctl=219, perf_event_open=241, setns=268, process_vm_readv=270, process_vm_writev=271, bpf=280, userfaultfd=282,
                                  pidfd_send_signal=424, io_uring_setup=425, pidfd_open=434)),
 }
 
@@ -101,8 +102,9 @@ def main() -> None:
     ok, why = available()
     if not ok: print(f"sandbox unavailable: {why}", file=sys.stderr); sys.exit(EX_CONFIG)
     try:
-        for name, value in (("CPU", a.cpu), ("AS", a.memory_mb << 20), ("FSIZE", a.file_mb << 20), ("NOFILE", 512), ("NPROC", 512), ("CORE", 0)):
-            resource.setrlimit(getattr(resource, f"RLIMIT_{name}"), (value, value))
+        # SIGXCPU at the soft CPU limit; SIGKILL two seconds later for a child that ignores it
+        for name, soft, hard in (("CPU", a.cpu, a.cpu + 2), ("AS", a.memory_mb << 20, a.memory_mb << 20), ("FSIZE", a.file_mb << 20, a.file_mb << 20), ("NOFILE", 512, 512), ("NPROC", 512, 512), ("CORE", 0, 0)):
+            resource.setrlimit(getattr(resource, f"RLIMIT_{name}"), (soft, hard))
         _check(_libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "no_new_privs")
         restrict_filesystem(runtime_paths(), [os.path.realpath(a.rw), "/dev/null"])
         restrict_syscalls()
