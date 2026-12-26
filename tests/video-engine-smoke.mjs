@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { basename, join, resolve } from "node:path";
-import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
 import { build as esbuildBuild } from "esbuild";
@@ -8,7 +7,9 @@ import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 
 const repoRoot = process.cwd();
-const scratch = await mkdtemp(join(tmpdir(), "remotion-engine-smoke-"));
+// Keep generated entrypoints under the repo so Webpack resolves the installed
+// node_modules exactly as it does for normal Remotion projects.
+const scratch = await mkdtemp(join(repoRoot, ".remotion-engine-smoke-"));
 const outputRoot = resolve(process.env.VIDEO_ENGINE_SMOKE_OUTPUT ?? "artifacts/video-engine-smoke");
 await mkdir(outputRoot, { recursive: true });
 
@@ -48,7 +49,6 @@ const Root = () => (
 );
 registerRoot(Root);
 `, "utf8");
-  // Resolve dependencies from the actual project root, as the production renderer does.
   const serveUrl = await bundle({ entryPoint, rootDir: repoRoot, publicDir });
   return { serveUrl };
 }
