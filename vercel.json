@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build:inline",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.mjs": {
+      "maxDuration": 60,
+      "excludeFiles": "{third_party/**,upstream/**,worker/**,assets/**,blog/**,chatgptsubmissionblog/**,docs/**,templates/**,tests/**,public/**,node_modules/@remotion/bundler/**,node_modules/@remotion/renderer/**,node_modules/@remotion/studio/**,node_modules/@remotion/studio-server/**,node_modules/@remotion/compositor-*/**}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
+  ]
+}

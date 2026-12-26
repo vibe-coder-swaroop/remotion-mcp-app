@@ -14,6 +14,7 @@ import { getRenderDownload, getRenderStatus, renderDownloadUrl, startRender } fr
 import { VIDEO_SKILL_CATALOG, VIDEO_SKILLS, VIDEO_SKILL_IDS } from "./skills/index.js";
 import { getLemoOpuscarStyle, searchLemoOpuscarStyles } from "./skills/lemo-opuscar.js";
 import { getVideoEngineExampleContent, VIDEO_ENGINE_EXAMPLE_IDS } from "./skills/engine-examples.js";
+import { getDevSignalKit } from "./skills/dev-signal-kit.js";
 import {
   DEFAULT_META,
   compileAndRespondWithProject,
@@ -117,6 +118,18 @@ export const getVideoEngineExample = server.tool({
     return { content: [{ type: "text" as const, text: JSON.stringify({ ...example, selectedStyle: style }, null, 2) }] };
   }
   return { content: [{ type: "text" as const, text: JSON.stringify(example, null, 2) }] };
+});
+
+const devSignalKitSchema = z.object({
+  format: z.enum(["longform", "shorts"]).optional().default("longform").describe('Target YouTube format: "longform" (1920x1080) or "shorts" (1080x1920).'),
+});
+export const getDevSignalKitTool = server.tool({
+  name: "get_dev_signal_kit",
+  description: 'Return the Dev Signal ("Signal Stage") YouTube channel theme tokens, reusable Remotion primitives, scenes, and starter composition ready to pass directly into create_video.',
+  inputSchema: devSignalKitSchema,
+}, async ({ format }) => {
+  const kit = getDevSignalKit(format);
+  return { content: [{ type: "text" as const, text: JSON.stringify(kit, null, 2) }] };
 });
 
 // --- Lemo-Opuscar style discovery (99 styles) ---

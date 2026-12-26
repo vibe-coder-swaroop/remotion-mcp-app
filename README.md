@@ -135,6 +135,16 @@ See [THIRD_PARTY_INTEGRATIONS.md](./THIRD_PARTY_INTEGRATIONS.md) for upstream li
 - `create_video` accepts optional `styleId`; select one of the 99 styles with `list_film_styles`, load its guide with `get_film_style`, then compile the original Remotion implementation with the style identifier attached. The compiler validates the style slug but does not automatically judge visual fidelity.
 - Use Manim MP4s, librosa timing maps, PixelFX/ShotCraft Remotion components, and Rapier scenes as inputs to the same Remotion composition and final `render_video` export path. Blender remains a separately connected MCP service because its upstream implementation is GPL-3.0 and requires a running Blender instance.
 
+## Dev Signal ("Signal Stage") YouTube channel kit
+
+This repository includes an original, reusable YouTube channel design system for **Dev Signal** (`@DevSignal_yt` — *"Open Source. Real Tools. Better Builders."*):
+
+- Channel logo: [assets/dev-signal-logo.jpg](./assets/dev-signal-logo.jpg) (`@DevSignal_yt`)
+- Style bible: [docs/dev-signal-style-bible.md](./docs/dev-signal-style-bible.md)
+- Reusable Remotion templates: [templates/dev-signal/](./templates/dev-signal/) (`devSignalTheme.ts`, `components.tsx`, `scenes.tsx`, `DevSignalDemo.tsx`, `DevSignalShortsDemo.tsx`)
+- MCP skill & tool: `get_video_skill({ skillId: "dev-signal" })` and `get_dev_signal_kit({ format: "longform" | "shorts" })` (returns a ready-to-compile virtual file map for `create_video`)
+- Smoke check: `node tests/dev-signal-smoke.mjs` (set `RUN_REMOTION_RENDER=1` after `npx remotion browser ensure` to render sample 16:9 and 9:16 MP4 frames)
+
 ## Local development
 
 ### Prerequisites

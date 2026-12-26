@@ -21,8 +21,9 @@ Call these tools to learn specific Remotion topics:
 
 ## Specialized Video Skills
 
-- list_video_skills — List the seven specialized production workflows available to every connected AI agent.
-- get_video_skill — Load the complete instructions for film styles, Manim math, PixelFx pixel art, librosa beat sync, Video ShotCraft motion graphics, Blender 3D, or React Three Rapier physics.
+- list_video_skills — List the specialized production workflows available to every connected AI agent (including \`dev-signal\`).
+- get_video_skill — Load the complete instructions for film styles, Manim math, PixelFx pixel art, librosa beat sync, Video ShotCraft motion graphics, Blender 3D, React Three Rapier physics, or the Dev Signal channel kit.
+- get_dev_signal_kit — Load the ready-to-compile Dev Signal ("Signal Stage") Remotion template files for \`longform\` (1920x1080) or \`shorts\` (1080x1920).
 
 Call list_video_skills first, then get_video_skill with the selected skill ID before building the composition. Some engines require a separate local or Python worker; the skill explains the execution boundary and provides a Remotion-native fallback.
 
