@@ -299,9 +299,9 @@ function getEngineWorkerConfig() {
   if (!baseUrl || !token) throw new Error("Python worker is not configured. Set PYTHON_WORKER_URL and PYTHON_WORKER_TOKEN.");
   return { baseUrl, token };
 }
-async function callEngineWorker(path: string, init: RequestInit = {}) {
+async function callEngineWorker(path: string, init: RequestInit = {}, timeoutMs = 30000) {
   const { baseUrl, token } = getEngineWorkerConfig();
-  const response = await fetch(`${baseUrl}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(30000) });
+  const response = await fetch(`${baseUrl}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(timeoutMs) });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : `Python worker returned HTTP ${response.status}`);
   return payload as Record<string, any>;
@@ -377,8 +377,8 @@ export const submitEngineJob = server.tool({
         process: params.process ?? {},
       });
     }
-    const job = await callEngineWorker("/v1/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    return { content: [{ type: "text" as const, text: JSON.stringify({ jobId: job.job_id, engine: job.engine, status: job.status, statusTool: "get_engine_job_status", outputTool: "get_engine_job_output" }, null, 2) }] };
+    const job = await callEngineWorker("/v1/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, 55000);
+    return { content: [{ type: "text" as const, text: JSON.stringify({ jobId: job.job_id, engine: job.engine, status: job.status, ...(job.status === "completed" && job.output_kind === "json" && job.result ? { result: job.result } : {}), statusTool: "get_engine_job_status", outputTool: "get_engine_job_output" }, null, 2) }] };
   } catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not submit Python engine job: ${(error as Error).message}` }] }; }
 });
 const engineJobIdSchema = z.object({ jobId: z.string().uuid() });
