@@ -48,7 +48,8 @@ const Root = () => (
 );
 registerRoot(Root);
 `, "utf8");
-  const serveUrl = await bundle({ entryPoint, rootDir: projectDir, publicDir });
+  // Resolve dependencies from the actual project root, as the production renderer does.
+  const serveUrl = await bundle({ entryPoint, rootDir: repoRoot, publicDir });
   return { serveUrl };
 }
 
