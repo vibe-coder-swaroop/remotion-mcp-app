@@ -13,6 +13,7 @@ import { RULE_REMOTION_TRIMMING } from "./rules/remotion-trimming.js";
 import { getRenderDownload, getRenderStatus, renderDownloadUrl, startRender } from "./rendering.js";
 import { VIDEO_SKILL_CATALOG, VIDEO_SKILLS, VIDEO_SKILL_IDS } from "./skills/index.js";
 import { getLemoOpuscarStyle, searchLemoOpuscarStyles } from "./skills/lemo-opuscar.js";
+import { getVideoEngineExampleContent, VIDEO_ENGINE_EXAMPLE_IDS } from "./skills/engine-examples.js";
 import {
   DEFAULT_META,
   compileAndRespondWithProject,
@@ -100,6 +101,24 @@ export const getVideoSkill = server.tool(
   async ({ skillId }) => ({ content: [{ type: "text" as const, text: VIDEO_SKILLS[skillId] }] })
 );
 
+const videoEngineExampleSchema = z.object({
+  engine: z.enum(VIDEO_ENGINE_EXAMPLE_IDS),
+  styleId: z.string().min(1).max(100).optional(),
+});
+export const getVideoEngineExample = server.tool({
+  name: "get_video_engine_example",
+  description: "Return a runnable integration example and exact next-step tools for one of the seven video-production engines or the 99-style Lemo-Opuscar workflow. Use this before implementing a selected engine.",
+  inputSchema: videoEngineExampleSchema,
+}, async ({ engine, styleId }) => {
+  const example = getVideoEngineExampleContent(engine);
+  if (engine === "lemo-opuscar" && styleId) {
+    const style = getLemoOpuscarStyle(styleId);
+    if (!style) return { isError: true, content: [{ type: "text" as const, text: `Unknown style "${styleId}". Call list_film_styles to find one of the 99 styles.` }] };
+    return { content: [{ type: "text" as const, text: JSON.stringify({ ...example, selectedStyle: style }, null, 2) }] };
+  }
+  return { content: [{ type: "text" as const, text: JSON.stringify(example, null, 2) }] };
+});
+
 // --- Lemo-Opuscar style discovery (99 styles) ---
 const listFilmStylesSchema = z.object({
   query: z.string().max(120).optional(),
@@ -147,6 +166,7 @@ const createVideoSchema = z.object({
   ),
   entryFile: z.string().optional().describe('Entry file path (default: "/src/Video.tsx"). Must match a key in files.'),
   title: z.string().optional().describe("Title shown in the video player"),
+  styleId: z.string().min(1).max(100).optional().describe("Optional Lemo-Opuscar style slug/name. Call get_film_style first; the supplied Remotion code must implement the selected guide."),
   durationInFrames: z.number().optional().describe("Total duration in frames (default: 150)"),
   fps: z.number().optional().describe("Frames per second (default: 30)"),
   width: z.number().optional().describe("Width in pixels (default: 1920)"),
@@ -163,7 +183,7 @@ export const createVideo = server.tool(
     description:
       "Create or update a video. The `files` param is a JSON string (not an object) mapping file paths to source code. " +
       'Pass it as: files: JSON.stringify({"/src/Video.tsx": "...your code..."}). ' +
-      "For edits, only include changed files — previous files are preserved automatically.",
+      "Optional styleId selects and validates one of the 99 bundled Lemo-Opuscar guides; call get_film_style first and author the supplied code to match it. For edits, only include changed files — previous files are preserved automatically.",
     inputSchema: createVideoSchema,
     outputSchema: createVideoOutputSchema,
     view: {
@@ -183,6 +203,11 @@ export const createVideo = server.tool(
       ctx.request?.header("mcp-session-id");
     if (!sessionId) {
       return failProject("This MCP client did not provide a stable session identity. Reconnect using a client that supports MCP session IDs so projects cannot be shared between unrelated callers.");
+    }
+
+    const selectedStyle = rawParams.styleId ? getLemoOpuscarStyle(rawParams.styleId) : null;
+    if (rawParams.styleId && !selectedStyle) {
+      return failProject(`Unknown Lemo-Opuscar style "${rawParams.styleId}". Call list_film_styles to browse the 99-style catalog.`);
     }
 
     // Parse files from JSON string
@@ -244,6 +269,10 @@ export const createVideo = server.tool(
     if (previous) {
       statusLines.push("Merged with previous project.");
     }
+    if (selectedStyle) {
+      statusLines.push(`Selected Lemo-Opuscar style: ${selectedStyle.name} (${selectedStyle.category}, ID: ${selectedStyle.id}).`);
+      statusLines.push("Style guide: CC BY-NC 4.0. Credit Lemo-Opuscar by Lemomo (LemoLab); identify modifications. The renderer validates code, not visual fidelity to the guide.");
+    }
 
     return compileAndRespondWithProject(parseResult.data, sessionId, statusLines, "create_video");
   }
@@ -264,30 +293,76 @@ async function callEngineWorker(path: string, init: RequestInit = {}) {
   if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : `Python worker returned HTTP ${response.status}`);
   return payload as Record<string, any>;
 }
-function engineDownloadSignature(jobId: string, expires: number, secret: string) {
-  return createHmac("sha256", secret).update(`${jobId}.${expires}`).digest("hex");
+function engineDownloadSignature(jobId: string, expires: number, secret: string, index = 0) {
+  return createHmac("sha256", secret).update(`${jobId}.${expires}.${index}`).digest("hex");
 }
 const submitEngineJobSchema = z.object({
   engine: z.enum(["manim", "librosa"]),
-  sceneType: z.enum(["title_card", "equation", "number_line"]).optional(),
+  sceneType: z.enum(["title_card", "equation", "equation_steps", "number_line", "function_plot", "vector_field", "geometry"]).optional(),
   title: z.string().max(120).optional(),
   text: z.string().max(240).optional(),
-  equation: z.string().max(160).optional(),
+  equation: z.string().max(400).optional(),
+  steps: z.array(z.string().max(400)).max(12).optional(),
   numberValue: z.number().min(-5).max(5).optional(),
+  expression: z.string().max(160).optional(),
+  xRange: z.tuple([z.number(), z.number()]).optional(),
+  field: z.enum(["inward", "outward", "rotation"]).optional(),
+  source: z.string().max(200_000).optional().describe("Optional complete Manim scene source; runs only inside the worker's Linux sandbox."),
+  scenes: z.array(z.string().regex(/^[A-Za-z_]\w{0,80}$/)).max(20).optional(),
+  combine: z.boolean().optional(),
+  render: z.object({
+    width: z.number().int().min(128).max(3840).multipleOf(2).optional(),
+    height: z.number().int().min(128).max(2160).multipleOf(2).optional(),
+    fps: z.number().int().min(5).max(60).optional(),
+    format: z.enum(["mp4", "webm", "mov", "gif"]).optional(),
+    transparent: z.boolean().optional(),
+    timeout: z.number().int().min(10).max(900).optional(),
+  }).optional(),
   audioBase64: z.string().max(28 * 1024 * 1024).optional(),
   audioFormat: z.enum(["wav", "mp3", "flac", "ogg", "m4a"]).optional(),
+  operation: z.enum(["analyze", "process"]).optional(),
+  features: z.array(z.enum(["rms", "silence", "spectral", "spectrogram", "mfcc", "chroma", "segments"])).max(7).optional(),
+  maxSeconds: z.number().int().min(1).max(600).optional(),
+  process: z.object({
+    time_stretch: z.number().min(0.5).max(2).optional(),
+    pitch_steps: z.number().min(-12).max(12).optional(),
+    trim_silence_db: z.number().min(10).max(80).nullable().optional(),
+    normalize: z.boolean().optional(),
+  }).optional(),
 });
 export const submitEngineJob = server.tool({
   name: "submit_engine_job",
-  description: "Submit a constrained Python job. Use engine=manim with sceneType title_card, equation, or number_line; or engine=librosa with base64 audio and audioFormat. Arbitrary Python/shell code and remote URLs are not accepted.",
+  description: "Submit a sandboxed ManimCE render or librosa audio-analysis/processing job. Manim supports all worker templates, optional sandboxed source, multiple scenes, and render settings. Librosa supports analysis features and processing. Audio must be supplied as base64; remote URLs and shell commands are not accepted.",
   inputSchema: submitEngineJobSchema,
 }, async (params) => {
   try {
     const body: Record<string, unknown> = { engine: params.engine };
-    if (params.engine === "manim") Object.assign(body, { scene_type: params.sceneType ?? "title_card", title: params.title ?? "Mathematical idea", text: params.text ?? "", equation: params.equation ?? "", number_value: params.numberValue ?? 1 });
-    else {
+    if (params.engine === "manim") {
+      Object.assign(body, {
+        scene_type: params.sceneType ?? "title_card",
+        title: params.title ?? "Mathematical idea",
+        text: params.text ?? "",
+        equation: params.equation ?? "",
+        number_value: params.numberValue ?? 1,
+        ...(params.steps ? { steps: params.steps } : {}),
+        ...(params.expression ? { expression: params.expression } : {}),
+        ...(params.xRange ? { x_range: params.xRange } : {}),
+        ...(params.field ? { field: params.field } : {}),
+        ...(params.source !== undefined ? { source: params.source } : {}),
+        ...(params.scenes ? { scenes: params.scenes } : {}),
+        ...(params.combine !== undefined ? { combine: params.combine } : {}),
+        ...(params.render ? { render: params.render } : {}),
+      });
+    } else {
       if (!params.audioBase64 || !params.audioFormat) return { isError: true, content: [{ type: "text" as const, text: "For librosa, provide audioBase64 and audioFormat. Maximum decoded audio size is 20 MB." }] };
-      Object.assign(body, { audio_base64: params.audioBase64, audio_format: params.audioFormat });
+      Object.assign(body, {
+        audio_base64: params.audioBase64,
+        audio_format: params.audioFormat,
+        operation: params.operation ?? "analyze",
+        features: params.features ?? ["rms", "silence", "segments"],
+        max_seconds: params.maxSeconds ?? 240,
+        process: params.process ?? {},
+      });
     }
     const job = await callEngineWorker("/v1/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     return { content: [{ type: "text" as const, text: JSON.stringify({ jobId: job.job_id, engine: job.engine, status: job.status, statusTool: "get_engine_job_status", outputTool: "get_engine_job_output" }, null, 2) }] };
@@ -302,11 +377,34 @@ export const getEngineJobStatus = server.tool({
   try { const job = await callEngineWorker(`/v1/jobs/${jobId}`); return { content: [{ type: "text" as const, text: JSON.stringify(job, null, 2) }] }; }
   catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not read engine job: ${(error as Error).message}` }] }; }
 });
-export const getEngineJobOutput = server.tool({
-  name: "get_engine_job_output",
-  description: "Retrieve completed librosa analysis JSON or a 15-minute signed download URL for a rendered Manim MP4. Set PUBLIC_MCP_BASE_URL for an absolute URL.",
+export const getEngineCapabilities = server.tool({
+  name: "get_engine_capabilities",
+  description: "Check whether the configured Python worker is reachable, sandboxing is available, and ManimCE/librosa dependencies are installed.",
+}, async () => {
+  try {
+    const capabilities = await callEngineWorker("/v1/capabilities");
+    return { content: [{ type: "text" as const, text: JSON.stringify(capabilities, null, 2) }] };
+  } catch (error) {
+    return { isError: true, content: [{ type: "text" as const, text: `Could not read engine capabilities: ${(error as Error).message}` }] };
+  }
+});
+export const cancelEngineJob = server.tool({
+  name: "cancel_engine_job",
+  description: "Cancel a queued or running Manim/librosa worker job. The worker terminates the sandboxed process group.",
   inputSchema: engineJobIdSchema,
 }, async ({ jobId }) => {
+  try {
+    const job = await callEngineWorker(`/v1/jobs/${jobId}/cancel`, { method: "POST" });
+    return { content: [{ type: "text" as const, text: JSON.stringify(job, null, 2) }] };
+  } catch (error) {
+    return { isError: true, content: [{ type: "text" as const, text: `Could not cancel engine job: ${(error as Error).message}` }] };
+  }
+});
+export const getEngineJobOutput = server.tool({
+  name: "get_engine_job_output",
+  description: "Retrieve completed librosa analysis JSON or a 15-minute signed download URL for a rendered Manim output. Set index for multi-scene jobs and PUBLIC_MCP_BASE_URL for an absolute URL.",
+  inputSchema: engineJobIdSchema.extend({ index: z.number().int().min(0).max(100).optional().default(0) }),
+}, async ({ jobId, index }) => {
   try {
     const job = await callEngineWorker(`/v1/jobs/${jobId}`);
     if (job.status !== "completed") return { isError: true, content: [{ type: "text" as const, text: `Job is ${job.status}; call get_engine_job_status again after it completes.` }] };
@@ -314,25 +412,26 @@ export const getEngineJobOutput = server.tool({
     const secret = process.env.ENGINE_DOWNLOAD_SECRET ?? process.env.PYTHON_WORKER_TOKEN;
     if (!secret) throw new Error("Set ENGINE_DOWNLOAD_SECRET to sign secure MP4 download links.");
     const expires = Math.floor(Date.now() / 1000) + 900;
-    const signature = engineDownloadSignature(jobId, expires, secret);
+    const signature = engineDownloadSignature(jobId, expires, secret, index);
     const base = process.env.PUBLIC_MCP_BASE_URL?.replace(/\/+$/, "");
-    const path = `/engine-jobs/${jobId}/output?expires=${expires}&signature=${signature}`;
-    return { content: [{ type: "text" as const, text: JSON.stringify({ jobId, fileName: job.file_name ?? "manim-render.mp4", downloadUrl: base ? `${base}${path}` : path, expiresInSeconds: 900 }, null, 2) }] };
+    const path = `/engine-jobs/${jobId}/output?index=${index}&expires=${expires}&signature=${signature}`;
+    return { content: [{ type: "text" as const, text: JSON.stringify({ jobId, fileName: job.files?.[index]?.name ?? job.file_name ?? "manim-render.mp4", outputIndex: index, downloadUrl: base ? `${base}${path}` : path, expiresInSeconds: 900 }, null, 2) }] };
   } catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not retrieve engine output: ${(error as Error).message}` }] }; }
 });
 server.get("/engine-jobs/:jobId/output", async (c) => {
   const jobId = c.req.param("jobId");
   if (!/^[0-9a-f-]{36}$/i.test(jobId)) return c.text("Invalid job ID.", 400);
   const expires = Number(c.req.query("expires"));
+  const index = Number(c.req.query("index") ?? "0");
   const signature = c.req.query("signature") ?? "";
   const secret = process.env.ENGINE_DOWNLOAD_SECRET ?? process.env.PYTHON_WORKER_TOKEN ?? "";
   const now = Math.floor(Date.now() / 1000);
-  if (!secret || !Number.isSafeInteger(expires) || expires < now || expires > now + 901 || !/^[a-f0-9]{64}$/i.test(signature)) return c.text("Download link is invalid or expired.", 403);
-  const expected = engineDownloadSignature(jobId, expires, secret);
+  if (!secret || !Number.isSafeInteger(expires) || expires < now || expires > now + 901 || !Number.isSafeInteger(index) || index < 0 || index > 100 || !/^[a-f0-9]{64}$/i.test(signature)) return c.text("Download link is invalid or expired.", 403);
+  const expected = engineDownloadSignature(jobId, expires, secret, index);
   if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) return c.text("Download link is invalid or expired.", 403);
   try {
     const { baseUrl, token } = getEngineWorkerConfig();
-    const upstream = await fetch(`${baseUrl}/v1/jobs/${jobId}/output`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60000) });
+    const upstream = await fetch(`${baseUrl}/v1/jobs/${jobId}/output?index=${index}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60000) });
     if (!upstream.ok || !upstream.body) return c.text("Engine output is unavailable or expired.", upstream.status === 404 ? 404 : 502);
     c.header("Content-Type", upstream.headers.get("content-type") ?? "video/mp4");
     c.header("Content-Disposition", upstream.headers.get("content-disposition") ?? `attachment; filename="manim-${jobId}.mp4"`);

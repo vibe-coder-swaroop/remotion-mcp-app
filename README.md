@@ -75,7 +75,7 @@ Model                     MCP App (Server + View)
 
 ### Single tool design
 
-The server exposes one model-visible tool, `create_video`, for the initial composition. Once its View is mounted, the View exposes an ephemeral `update_video` tool. That tool reuses the server compiler, merges only the changed files with the current session project, and replaces the mounted player without creating another View result.
+The server exposes `create_video` for the initial composition, plus engine discovery and execution tools for the additional production workflows. Once its View is mounted, the View exposes an ephemeral `update_video` tool. That tool reuses the server compiler, merges only the changed files with the current session project, and replaces the mounted player without creating another View result.
 
 ### Rule tools
 
@@ -108,6 +108,7 @@ The MCP exposes two discovery tools in addition to the Remotion rule tools:
 
 - `list_video_skills` — lists all production disciplines and their runtime requirements.
 - `get_video_skill` — returns the complete workflow for the selected skill.
+- `get_video_engine_example` — returns a ready-to-adapt Remotion component or exact worker workflow for each engine.
 
 Available skills:
 
@@ -115,11 +116,11 @@ Available skills:
 |---|---|---|
 | Film direction and visual styles | Cinematic direction, documentary, illustration, game, data, and 99-style exploration | Remotion-native; Lemo-Opuscar is a linked reference |
 | Manim math | Visual proofs, equations, geometry, and 3Blue1Brown-inspired explanations | External ManimCE worker or Remotion fallback |
-| PixelFx | Pixel-art effects, VFX, sprite animation, and sprite sheets | Canvas/SVG or optional upstream PixelFx workspace |
+| PixelFx | Pixel-art effects, VFX, sprite animation, and sprite sheets | Original deterministic SVG/Canvas Remotion template; upstream catalog remains available in the pinned submodule |
 | librosa beat sync | Tempo, onset, beat maps, phrase-aware cuts, and music synchronization | External Python/librosa worker; Remotion consumes timing data |
-| Video ShotCraft | Product promos, shot recipes, parallax, kinetic type, and sound design | Remotion-native original shot components |
+| Video ShotCraft | Product promos, shot recipes, parallax, kinetic type, and sound design | Original Remotion promo template and reusable shot workflow |
 | Blender 3D | Procedural modeling, rigging, materials, lighting, and offline rendering | Separate Blender MCP connection required |
-| React Three Rapier | Three.js scenes, rigid bodies, colliders, joints, and physics-driven shots | Installed React Three Fiber/Rapier runtime |
+| React Three Rapier | Three.js scenes, rigid bodies, colliders, joints, and physics-driven shots | Installed React Three Fiber/Rapier runtime with a starter scene; bake transforms when deterministic seeking is required |
 
 The guides are authored for this MCP and are available to any compatible agent through the same server. They explain which capabilities run inside the hosted server and which require a separately connected tool or worker; the server does not pretend that Blender, Manim, or librosa are installed when they are not.
 
@@ -129,8 +130,10 @@ See [THIRD_PARTY_INTEGRATIONS.md](./THIRD_PARTY_INTEGRATIONS.md) for upstream li
 ## Lemo-Opuscar styles and Python engines
 
 - `list_film_styles` searches all 99 bundled Lemo-Opuscar styles; `get_film_style` loads the complete upstream style guide and attribution. The bundled guides remain CC BY-NC 4.0; see `third_party/lemo-opuscar/LICENSE`.
-- `submit_engine_job`, `get_engine_job_status`, and `get_engine_job_output` connect to a separate Python worker for constrained ManimCE previews and librosa beat/onset analysis. See [`worker/README.md`](./worker/README.md) for Docker setup and required environment variables.
-- Use the returned Manim MP4 as a Remotion asset, then export the final composition with `render_video`.
+- `get_video_engine_example` returns an executable starter and exact workflow for Lemo-Opuscar, Manim, PixelFX-style effects, librosa, ShotCraft, Blender MCP, and React Three Rapier.
+- `get_engine_capabilities`, `submit_engine_job`, `get_engine_job_status`, `get_engine_job_output`, and `cancel_engine_job` expose the complete ManimCE/librosa worker lifecycle. Manim supports all worker scene templates, optional sandboxed scene source, multi-scene output, and render settings. Librosa supports beat/onset/feature analysis and audio processing.
+- `create_video` accepts optional `styleId`; select one of the 99 styles with `list_film_styles`, load its guide with `get_film_style`, then compile the original Remotion implementation with the style identifier attached. The compiler validates the style slug but does not automatically judge visual fidelity.
+- Use Manim MP4s, librosa timing maps, PixelFX/ShotCraft Remotion components, and Rapier scenes as inputs to the same Remotion composition and final `render_video` export path. Blender remains a separately connected MCP service because its upstream implementation is GPL-3.0 and requires a running Blender instance.
 
 ## Local development
 
