@@ -38,6 +38,28 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+  remotion-engine-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.2"
+          cache: npm
+      - run: npm ci
+      - name: Install Remotion browser
+        run: npx remotion browser ensure
+      - name: Render Remotion-native engine examples
+        run: node tests/video-engine-smoke.mjs
+      - name: Upload smoke render outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remotion-engine-smoke-renders
+          path: artifacts/video-engine-smoke/
+          if-no-files-found: ignore
+
   python-worker:
     runs-on: ubuntu-latest
     steps:
