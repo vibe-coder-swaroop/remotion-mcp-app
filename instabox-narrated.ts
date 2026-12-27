@@ -156,6 +156,24 @@ function findChromium(fallbackPath) {
 }
 
 async function captureAllPages(chromiumPath, pageUrls, profile, size) {
+  const results = new Array(pageUrls.length).fill(null);
+  let failures = 0;
+  let session = 0;
+  while (results.some((r) => !r)) {
+    const done = results.filter(Boolean).length;
+    try {
+      await captureSession(chromiumPath, pageUrls, results, profile + "-" + session++, size);
+    } catch (err) {
+      if (/section found|did not stay|returned HTTP/.test(err.message)) throw err;
+      if (results.filter(Boolean).length === done && ++failures >= 5) {
+        throw new Error("Page capture failed 5 times. Last error: " + err.message);
+      }
+    }
+  }
+  return results;
+}
+
+async function captureSession(chromiumPath, pageUrls, results, profile, size) {
   const isShell = path.basename(chromiumPath).includes("headless-shell");
   const args = [
     isShell ? "--headless" : "--headless=new",
@@ -200,13 +218,20 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
       ws.onerror = reject;
     });
     let id = 0;
+    let crashed = false;
     ws.onmessage = (event) => {
       const message = JSON.parse(String(event.data));
+      if (message.method === "Inspector.targetCrashed") {
+        crashed = true;
+        pending.forEach((done) => done({ error: { message: "Chromium page crashed." } }));
+        return;
+      }
       pending.get(message.id)?.(message);
     };
     ws.onclose = () => pending.forEach((done) => done({ error: { message: "Chromium closed during capture." } }));
     const send = (method, params = {}, ms = 15000) =>
       new Promise((resolve, reject) => {
+        if (crashed) return reject(new Error("Chromium page crashed."));
         const myId = ++id;
         const t = setTimeout(() => {
           pending.delete(myId);
@@ -222,10 +247,13 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
     const evaluate = async (expression) =>
       (await send("Runtime.evaluate", { expression, returnByValue: true }, 25000)).result.value;
 
+    await send("Inspector.enable");
     await send("Page.enable");
-    const results = new Array(pageUrls.length);
+    // GitHub renders these pages server-side, so disabling scripts avoids JS parse hangs/crashes.
+    await send("Emulation.setScriptExecutionDisabled", { value: true });
     const groups = new Map();
     pageUrls.forEach((raw, idx) => {
+      if (results[idx]) return;
       const u = new URL(raw);
       const base = u.origin + u.pathname;
       if (!groups.has(base)) groups.set(base, []);
@@ -262,7 +290,6 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
         results[idx] = "data:image/jpeg;base64," + data.toString("base64");
       }
     }
-    return results;
   } finally {
     clearTimeout(globalTimer);
     socket?.close();
