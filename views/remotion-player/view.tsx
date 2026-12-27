@@ -23,6 +23,7 @@ import { compileBundle, type CompiledBundle } from "./components/CodeComposition
 import type { VideoMeta, VideoProjectData } from "./types.js";
 
 import { GrainGradient } from "@paper-design/shaders-react";
+import { Analytics } from "@vercel/analytics/react";
 
 // ---------------------------------------------------------------------------
 // Error boundaries
@@ -801,6 +802,7 @@ export default function RemotionPlayerWidget() {
     <ThemeProvider>
       <WidgetErrorBoundary>
         <RemotionPlayerWidgetInner />
+        <Analytics />
       </WidgetErrorBoundary>
     </ThemeProvider>
   );
