@@ -549,11 +549,12 @@ try {
       "npm install --no-audit --no-fund remotion@4.0.551 @remotion/bundler@4.0.551 @remotion/renderer@4.0.551 @remotion/transitions@4.0.551 react@19.2.0 react-dom@19.2.0",
       { cwd: RENDER_ROOT, stdio: "inherit" }
     );
-    execSync("npx remotion browser ensure", { cwd: RENDER_ROOT, stdio: "inherit" });
   }
   const req = createRequire(path.join(RENDER_ROOT, "package.json"));
   const { bundle } = req("@remotion/bundler");
-  const { selectComposition, renderMedia } = req("@remotion/renderer");
+  const { ensureBrowser, selectComposition, renderMedia } = req("@remotion/renderer");
+  writeStatus("preparing", 18);
+  await ensureBrowser();
   writeStatus("preparing", 25);
   const serveUrl = await bundle({
     entryPoint: path.join(PROJECT_DIR, "__remotion_entry.tsx"),
