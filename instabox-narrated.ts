@@ -155,16 +155,29 @@ function findChromium(fallbackPath) {
   return "chromium";
 }
 
+function findTaskset() {
+  if (process.platform !== "linux") return null;
+  for (const candidate of ["/usr/bin/taskset", "/bin/taskset"]) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 async function captureAllPages(chromiumPath, pageUrls, profile, size) {
   const results = new Array(pageUrls.length).fill(null);
+  const tasksetPath = findTaskset();
+  // Cross-vCPU TSC skew on microVMs triggers Chromium TimeTicks CHECK crashes; pinning to CPU 0 avoids it even with JS on.
+  // If taskset is unavailable or a JS-enabled attempt crashes, fall back to script-disabled SSR capture.
+  let disableJs = !tasksetPath;
   let failures = 0;
   let session = 0;
   while (results.some((r) => !r)) {
     const done = results.filter(Boolean).length;
     try {
-      await captureSession(chromiumPath, pageUrls, results, profile + "-" + session++, size);
+      await captureSession(chromiumPath, tasksetPath, disableJs, pageUrls, results, profile + "-" + session++, size);
     } catch (err) {
       if (/section found|did not stay|returned HTTP/.test(err.message)) throw err;
+      disableJs = true;
       if (results.filter(Boolean).length === done && ++failures >= 5) {
         throw new Error("Page capture failed 5 times. Last error: " + err.message);
       }
@@ -173,7 +186,7 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
   return results;
 }
 
-async function captureSession(chromiumPath, pageUrls, results, profile, size) {
+async function captureSession(chromiumPath, tasksetPath, disableJs, pageUrls, results, profile, size) {
   const isShell = path.basename(chromiumPath).includes("headless-shell");
   const args = [
     isShell ? "--headless" : "--headless=new",
@@ -191,15 +204,22 @@ async function captureSession(chromiumPath, pageUrls, results, profile, size) {
   if (typeof process.getuid === "function" && process.getuid() === 0) args.push("--no-sandbox");
   args.push("about:blank");
 
-  const browser = spawn(chromiumPath, args, { stdio: "ignore" });
+  const browser = tasksetPath
+    ? spawn(tasksetPath, ["-c", "0", chromiumPath, ...args], { stdio: "ignore" })
+    : spawn(chromiumPath, args, { stdio: "ignore" });
   let spawnError;
   browser.on("error", (e) => (spawnError = e));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const pending = new Map();
   let socket;
+  const rejectAll = (msg) => {
+    const waiters = [...pending.values()];
+    pending.clear();
+    waiters.forEach((done) => done({ error: { message: msg } }));
+  };
   const globalTimer = setTimeout(() => {
     browser.kill("SIGKILL");
-    pending.forEach((done) => done({ error: { message: "Chromium session timed out." } }));
+    rejectAll("Chromium session timed out.");
   }, 120000);
   try {
     let port = "";
@@ -223,12 +243,12 @@ async function captureSession(chromiumPath, pageUrls, results, profile, size) {
       const message = JSON.parse(String(event.data));
       if (message.method === "Inspector.targetCrashed") {
         crashed = true;
-        pending.forEach((done) => done({ error: { message: "Chromium page crashed." } }));
+        rejectAll("Chromium page crashed.");
         return;
       }
       pending.get(message.id)?.(message);
     };
-    ws.onclose = () => pending.forEach((done) => done({ error: { message: "Chromium closed during capture." } }));
+    ws.onclose = () => rejectAll("Chromium closed during capture.");
     const send = (method, params = {}, ms = 15000) =>
       new Promise((resolve, reject) => {
         if (crashed) return reject(new Error("Chromium page crashed."));
@@ -249,8 +269,9 @@ async function captureSession(chromiumPath, pageUrls, results, profile, size) {
 
     await send("Inspector.enable");
     await send("Page.enable");
-    // GitHub renders these pages server-side, so disabling scripts avoids JS parse hangs/crashes.
-    await send("Emulation.setScriptExecutionDisabled", { value: true });
+    if (disableJs) {
+      await send("Emulation.setScriptExecutionDisabled", { value: true });
+    }
     const groups = new Map();
     pageUrls.forEach((raw, idx) => {
       if (results[idx]) return;
@@ -276,7 +297,7 @@ async function captureSession(chromiumPath, pageUrls, results, profile, size) {
         if (anchor) {
           const anchorId = JSON.stringify(anchor);
           const y = await evaluate(
-            '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()'
+            '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 72); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()'
           );
           if (y < 0) throw new Error('No "#' + anchor + '" section found on ' + url.pathname + ".");
           await sleep(300);
@@ -467,7 +488,7 @@ try {
     chromiumPath,
     input.scenes.map((s) => s.pageUrl),
     path.join(workDir, "chrome-profile"),
-    vertical ? { width: 860, height: 740 } : { width: 1300, height: 418 }
+    vertical ? { width: 760, height: 654 } : { width: 1300, height: 418 }
   );
   const scenes = input.scenes.map((scene, i) => {
     const url = new URL(scene.pageUrl);

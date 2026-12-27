@@ -23,24 +23,29 @@ const useFonts = () => {
 function getKenBurns(index: number, p: number) {
   const eased = Easing.inOut(Easing.sin)(p);
   const mode = index % 3;
+  let scale = 1.0;
+  let tx = 0;
+  let ty = 0;
   if (mode === 0) {
-    return {
-      scale: interpolate(eased, [0, 1], [1.0, 1.12]),
-      tx: interpolate(eased, [0, 1], [0, -1.5]),
-      ty: interpolate(eased, [0, 1], [0, -4.5]),
-    };
+    scale = interpolate(eased, [0, 1], [1.0, 1.07]);
+    tx = 0;
+    ty = interpolate(eased, [0, 1], [0, -2.5]);
+  } else if (mode === 1) {
+    scale = interpolate(eased, [0, 1], [1.04, 1.08]);
+    tx = interpolate(eased, [0, 1], [-0.8, 0.8]);
+    ty = interpolate(eased, [0, 1], [-1.0, -3.0]);
+  } else {
+    scale = interpolate(eased, [0, 1], [1.07, 1.01]);
+    tx = interpolate(eased, [0, 1], [0.6, 0]);
+    ty = interpolate(eased, [0, 1], [-2.8, 0]);
   }
-  if (mode === 1) {
-    return {
-      scale: interpolate(eased, [0, 1], [1.08, 1.14]),
-      tx: interpolate(eased, [0, 1], [-2.5, 2.5]),
-      ty: interpolate(eased, [0, 1], [-1.5, -4]),
-    };
-  }
+  // Keep every edge inside the viewport (transformOrigin: 50% 0%) so no margin/border gaps appear.
+  const maxTx = Math.max(0, (scale - 1) * 50);
+  const minTy = -Math.max(0, (scale - 1) * 100);
   return {
-    scale: interpolate(eased, [0, 1], [1.13, 1.01]),
-    tx: interpolate(eased, [0, 1], [1.5, 0]),
-    ty: interpolate(eased, [0, 1], [-4.5, 0]),
+    scale,
+    tx: Math.max(-maxTx, Math.min(maxTx, tx)),
+    ty: Math.max(minTy, Math.min(0, ty)),
   };
 }
 
