@@ -41,10 +41,187 @@ process.on("SIGTERM", async () => {
   process.exit(0);
 });
 
+// --- Initialization & unified connection status ---
+
+function getPublicBaseUrl(): string | null {
+  const configured = process.env.PUBLIC_MCP_BASE_URL?.trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  const vercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || process.env.VERCEL_URL?.trim();
+  return vercelUrl ? `https://${vercelUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "")}` : null;
+}
+
+const initializeToolSchema = z.object({
+  warmAudio: z.boolean().optional().default(true).describe("When true, pre-warm the connected Python/librosa container's JIT kernels via /v1/warmup."),
+});
+
+export const initializeWorkspace = server.tool(
+  {
+    name: "initialize",
+    description:
+      "Call this FIRST to wake up all connected Vercel containers (including the librosa audio worker), warm JIT caches, and return the complete unified map of every tool, style library, channel kit, and backend connection available in this single MCP server.",
+    inputSchema: initializeToolSchema,
+  },
+  async ({ warmAudio }) => {
+    const startedAt = Date.now();
+    const publicBaseUrl = getPublicBaseUrl();
+    const workerUrl = process.env.PYTHON_WORKER_URL?.trim().replace(/\/+$/, "") || "";
+    const workerToken = process.env.PYTHON_WORKER_TOKEN?.trim() || "";
+    const workerConfigured = Boolean(workerUrl && workerToken);
+
+    let librosaStatus: Record<string, unknown> = {
+      configured: workerConfigured,
+      awake: false,
+      warmed: false,
+      supportedFormats: ["wav", "mp3", "flac", "ogg"],
+      maxAudioMb: 20,
+    };
+    let manimStatus: Record<string, unknown> = {
+      available: false,
+      detail: workerConfigured
+        ? "Pending worker capability check."
+        : "PYTHON_WORKER_URL/PYTHON_WORKER_TOKEN not configured.",
+    };
+
+    if (workerUrl) {
+      const wakeStart = Date.now();
+      try {
+        const healthResp = await fetch(`${workerUrl}/healthz`, { signal: AbortSignal.timeout(30000) });
+        const healthJson = (await healthResp.json().catch(() => ({}))) as Record<string, unknown>;
+        librosaStatus = {
+          ...librosaStatus,
+          url: workerUrl,
+          healthOk: healthResp.ok,
+          awake: healthResp.ok,
+          runtime: healthJson.runtime ?? "unknown",
+          latencyMs: Date.now() - wakeStart,
+        };
+
+        if (workerToken) {
+          const capResp = await fetch(`${workerUrl}/v1/capabilities`, {
+            headers: { Authorization: `Bearer ${workerToken}` },
+            signal: AbortSignal.timeout(25000),
+          });
+          if (capResp.ok) {
+            const caps = (await capResp.json().catch(() => ({}))) as Record<string, any>;
+            const libCaps = caps.engines?.librosa ?? {};
+            const manimCaps = caps.engines?.manim ?? {};
+            librosaStatus = {
+              ...librosaStatus,
+              awake: true,
+              available: Boolean(libCaps.available),
+              version: libCaps.version ?? null,
+              m4a: Boolean(libCaps.m4a),
+              operations: libCaps.operations ?? ["analyze", "process"],
+              maxAudioMb: libCaps.max_audio_mb ?? 20,
+            };
+            manimStatus = {
+              available: Boolean(manimCaps.available),
+              detail: manimCaps.detail ?? (manimCaps.available ? "Ready." : "Unavailable on this worker."),
+            };
+
+            if (warmAudio && libCaps.available) {
+              const warmStart = Date.now();
+              const warmResp = await fetch(`${workerUrl}/v1/warmup`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${workerToken}` },
+                signal: AbortSignal.timeout(45000),
+              });
+              if (warmResp.ok) {
+                const warmJson = (await warmResp.json().catch(() => ({}))) as Record<string, unknown>;
+                librosaStatus = {
+                  ...librosaStatus,
+                  warmed: Boolean(warmJson.warmed ?? true),
+                  alreadyWarm: Boolean(warmJson.already_warm),
+                  warmupMs: warmJson.warmup_ms ?? (Date.now() - warmStart),
+                };
+              } else if (warmResp.status === 404 || warmResp.status === 405) {
+                librosaStatus = { ...librosaStatus, warmed: false, warmupNote: "Worker has no /v1/warmup endpoint (older Docker worker)." };
+              } else {
+                librosaStatus = { ...librosaStatus, warmed: false, warmupError: `HTTP ${warmResp.status}` };
+              }
+            }
+          } else {
+            librosaStatus = { ...librosaStatus, authOk: false, error: `Capabilities returned HTTP ${capResp.status}` };
+          }
+          librosaStatus.latencyMs = Date.now() - wakeStart;
+        }
+      } catch (error) {
+        librosaStatus = {
+          ...librosaStatus,
+          url: workerUrl,
+          awake: false,
+          latencyMs: Date.now() - wakeStart,
+          error: (error as Error).message,
+        };
+      }
+    }
+
+    const lambdaConfigured = Boolean(
+      process.env.REMOTION_LAMBDA_REGION?.trim() &&
+      process.env.REMOTION_LAMBDA_FUNCTION_NAME?.trim() &&
+      process.env.REMOTION_LAMBDA_BUCKET_NAME?.trim()
+    );
+
+    const report = {
+      ok: true,
+      server: "remotion-mcp",
+      version: "2.0.0",
+      mcpEndpoint: publicBaseUrl ? `${publicBaseUrl}/mcp` : "/mcp",
+      elapsedMs: Date.now() - startedAt,
+      connections: {
+        core: {
+          ready: true,
+          esbuildCompiler: true,
+          inlinePlayerView: true,
+          lemoOpuscarStyles: 99,
+          skillsCount: VIDEO_SKILL_IDS.length,
+          skills: [...VIDEO_SKILL_IDS],
+          channelKit: {
+            id: "dev-signal",
+            name: "Dev Signal",
+            handle: "@DevSignal_yt",
+            logoAssetPath: "assets/dev-signal-logo.jpg",
+            logoUrl: publicBaseUrl ? `${publicBaseUrl}/dev-signal-logo.jpg` : "/dev-signal-logo.jpg",
+          },
+        },
+        librosa: librosaStatus,
+        manim: manimStatus,
+        remotionRender: {
+          lambda: { configured: lambdaConfigured },
+          local: { available: false, note: "Requires a host with Chromium + FFmpeg (not available inside Vercel Functions)." },
+        },
+        blender: {
+          connectedHere: false,
+          mode: "external-mcp",
+          note: "Blender is GPL-3.0 and requires a separately connected local Blender MCP server.",
+        },
+        observability: {
+          posthogConfigured: Boolean(process.env.POSTHOG_PROJECT_TOKEN?.trim()),
+        },
+        signing: {
+          engineDownloadSecretConfigured: Boolean(process.env.ENGINE_DOWNLOAD_SECRET?.trim()),
+          publicBaseUrlConfigured: Boolean(publicBaseUrl),
+        },
+      },
+      nextTools: [
+        "read_me",
+        "list_video_skills",
+        "get_dev_signal_kit",
+        "list_film_styles",
+        "create_video",
+        "submit_engine_job",
+        "render_video",
+      ],
+    };
+
+    return { content: [{ type: "text" as const, text: JSON.stringify(report, null, 2) }] };
+  }
+);
+
 // --- Rule tools ---
 
 export const readMe = server.tool(
-  { name: "read_me", description: "IMPORTANT: Call this FIRST. Returns the guide overview and lists all available rule tools." },
+  { name: "read_me", description: "Returns the guide overview and lists all available rule tools. Call initialize first to wake Vercel containers and check connections." },
   async () => ({ content: [{ type: "text", text: RULE_INDEX }] })
 );
 
@@ -129,7 +306,16 @@ export const getDevSignalKitTool = server.tool({
   inputSchema: devSignalKitSchema,
 }, async ({ format }) => {
   const kit = getDevSignalKit(format);
-  return { content: [{ type: "text" as const, text: JSON.stringify(kit, null, 2) }] };
+  const publicBaseUrl = getPublicBaseUrl();
+  return {
+    content: [{
+      type: "text" as const,
+      text: JSON.stringify({
+        ...kit,
+        logoUrl: publicBaseUrl ? `${publicBaseUrl}/dev-signal-logo.jpg` : "/dev-signal-logo.jpg",
+      }, null, 2),
+    }],
+  };
 });
 
 // --- Lemo-Opuscar style discovery (99 styles) ---

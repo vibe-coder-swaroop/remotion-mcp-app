@@ -27,14 +27,19 @@ Call these tools to learn specific Remotion topics:
 
 Call list_video_skills first, then get_video_skill with the selected skill ID before building the composition. Some engines require a separate local or Python worker; the skill explains the execution boundary and provides a Remotion-native fallback.
 
+## Initialization (Call First)
+
+- **initialize** — Wake up all connected Vercel containers (including the \`librosa 1.1.0\` audio worker), warm JIT caches, and return the unified status map of all connections available in this single MCP server.
+
 ## Quick Start
 
-1. Call **rule_react_code** for the project format reference and exact tool call shape
-2. Build your project as a **files** map: { "/src/Video.tsx": "source code..." }
-3. Call **create_video** with files (and optionally entryFile, title, fps, etc.)
-4. Call **render_video** with \`mode: "local"\` or \`mode: "lambda"\` to export an MP4
-5. Poll **get_render_status** with the returned job ID until complete, then open the download URL
-6. For edits, call **create_video** again with only the changed files — previous files are preserved automatically
+1. Call **initialize** to wake the connected workers and verify available services
+2. Call **rule_react_code** for the project format reference and exact tool call shape
+3. Build your project as a **files** map: { "/src/Video.tsx": "source code..." }
+4. Call **create_video** with files (and optionally entryFile, title, fps, etc.)
+5. Call **render_video** with \`mode: "local"\` or \`mode: "lambda"\` to export an MP4
+6. Poll **get_render_status** with the returned job ID until complete, then open the download URL
+7. For edits, call **create_video** again with only the changed files — previous files are preserved automatically
 
 ## Important Rules
 

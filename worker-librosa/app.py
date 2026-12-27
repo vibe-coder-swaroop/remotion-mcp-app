@@ -287,6 +287,44 @@ def capabilities():
     }
 
 
+_WARMED = False
+
+
+@app.post("/v1/warmup", dependencies=[Depends(require_auth)])
+def warmup():
+    """Pre-warm librosa + numba JIT kernels on a tiny in-memory signal."""
+    global _WARMED
+    if _WARMED:
+        return {
+            "ok": True,
+            "service": "librosa-worker",
+            "runtime": "vercel",
+            "version": librosa.__version__,
+            "warmed": True,
+            "already_warm": True,
+            "warmup_ms": 0,
+        }
+    t0 = time.perf_counter()
+    sr = 22050
+    t = np.linspace(0.0, 1.0, sr, endpoint=False, dtype=np.float32)
+    # Tiny dual-click pulse so onset/beat/STFT JIT paths execute cleanly
+    y = (np.exp(-((t % 0.5) * 40.0)) * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=HOP)
+    librosa.beat.beat_track(onset_envelope=env, sr=sr, hop_length=HOP)
+    librosa.onset.onset_detect(onset_envelope=env, sr=sr, hop_length=HOP)
+    np.abs(librosa.stft(y, hop_length=HOP))
+    _WARMED = True
+    return {
+        "ok": True,
+        "service": "librosa-worker",
+        "runtime": "vercel",
+        "version": librosa.__version__,
+        "warmed": True,
+        "already_warm": False,
+        "warmup_ms": int((time.perf_counter() - t0) * 1000),
+    }
+
+
 @app.post("/v1/jobs", dependencies=[Depends(require_auth)])
 def submit_job(request: JobRequest):
     _prune_old_jobs()
