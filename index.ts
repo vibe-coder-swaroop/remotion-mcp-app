@@ -1,6 +1,16 @@
 import { MCPServer } from "mcp-use";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import {
+  ensureInstaboxAwake,
+  execInstabox,
+  fetchInstaboxRenderDownload,
+  getInstaboxMachine,
+  getInstaboxRenderStatus,
+  isInstaboxConfigured,
+  isInstaboxJobId,
+  startInstaboxRender,
+} from "./instabox.js";
 import { observeMcpToolCall, posthog } from "./observability.js";
 import { RULE_INDEX } from "./rules/index.js";
 import { RULE_REACT_CODE } from "./rules/react-code.js";
@@ -52,16 +62,17 @@ function getPublicBaseUrl(): string | null {
 
 const initializeToolSchema = z.object({
   warmAudio: z.boolean().optional().default(true).describe("When true, pre-warm the connected Python/librosa container's JIT kernels via /v1/warmup."),
+  wakeInstabox: z.boolean().optional().default(true).describe("When true, wake/resume/start the configured InstaBox render VM if it is sleeping or stopped."),
 });
 
 export const initializeWorkspace = server.tool(
   {
     name: "initialize",
     description:
-      "Call this FIRST to wake up all connected Vercel containers (including the librosa audio worker), warm JIT caches, and return the complete unified map of every tool, style library, channel kit, and backend connection available in this single MCP server.",
+      "Call this FIRST to wake up all connected backends (the librosa Vercel container and configured InstaBox render VM), warm JIT caches, and return the complete unified map of every tool, style library, channel kit, and backend connection available in this single MCP server.",
     inputSchema: initializeToolSchema,
   },
-  async ({ warmAudio }) => {
+  async ({ warmAudio, wakeInstabox }) => {
     const startedAt = Date.now();
     const publicBaseUrl = getPublicBaseUrl();
     const workerUrl = process.env.PYTHON_WORKER_URL?.trim().replace(/\/+$/, "") || "";
@@ -82,7 +93,15 @@ export const initializeWorkspace = server.tool(
         : "PYTHON_WORKER_URL/PYTHON_WORKER_TOKEN not configured.",
     };
 
-    if (workerUrl) {
+    const instaboxConfigured = isInstaboxConfigured();
+    let instaboxStatus: Record<string, unknown> = {
+      configured: instaboxConfigured,
+      awake: false,
+      state: instaboxConfigured ? "unknown" : "not_configured",
+    };
+
+    const librosaTask = (async () => {
+      if (!workerUrl) return;
       const wakeStart = Date.now();
       try {
         const healthResp = await fetch(`${workerUrl}/healthz`, { signal: AbortSignal.timeout(30000) });
@@ -154,7 +173,43 @@ export const initializeWorkspace = server.tool(
           error: (error as Error).message,
         };
       }
-    }
+    })();
+
+    const instaboxTask = (async () => {
+      if (!instaboxConfigured) return;
+      const ibStart = Date.now();
+      try {
+        if (wakeInstabox) {
+          const wake = await ensureInstaboxAwake({ waitSeconds: 90 });
+          instaboxStatus = { ...wake };
+        } else {
+          const machine = await getInstaboxMachine();
+          instaboxStatus = {
+            configured: true,
+            machineId: String(machine.id ?? process.env.INSTABOX_MACHINE_ID ?? ""),
+            state: String(machine.state ?? "unknown"),
+            awake: machine.state === "running",
+            action: "checked",
+            autoSuspendedAt: machine.autoSuspendedAt ?? null,
+            autoSuspendAfterSeconds:
+              typeof machine.autoSuspendAfterSeconds === "number" ? machine.autoSuspendAfterSeconds : null,
+            cooldownUntil: machine.cooldownUntil ?? null,
+            latencyMs: Date.now() - ibStart,
+          };
+        }
+      } catch (error) {
+        instaboxStatus = {
+          configured: true,
+          awake: false,
+          state: "unknown",
+          action: "error",
+          latencyMs: Date.now() - ibStart,
+          error: (error as Error).message,
+        };
+      }
+    })();
+
+    await Promise.all([librosaTask, instaboxTask]);
 
     const lambdaConfigured = Boolean(
       process.env.REMOTION_LAMBDA_REGION?.trim() &&
@@ -186,7 +241,9 @@ export const initializeWorkspace = server.tool(
         },
         librosa: librosaStatus,
         manim: manimStatus,
+        instabox: instaboxStatus,
         remotionRender: {
+          instabox: { configured: instaboxConfigured },
           lambda: { configured: lambdaConfigured },
           local: { available: false, note: "Requires a host with Chromium + FFmpeg (not available inside Vercel Functions)." },
         },
@@ -210,6 +267,8 @@ export const initializeWorkspace = server.tool(
         "list_film_styles",
         "create_video",
         "submit_engine_job",
+        "instabox_wake",
+        "instabox_exec",
         "render_video",
       ],
     };
@@ -639,14 +698,59 @@ server.get("/engine-jobs/:jobId/output", async (c) => {
   } catch (error) { return c.text(`Could not proxy engine output: ${(error as Error).message}`, 502); }
 });
 
+// --- InstaBox cloud VM control tools ---
+const instaboxWakeSchema = z.object({
+  machineId: z.string().optional().describe("Optional InstaBox machine ID (m_...) or name override. Defaults to INSTABOX_MACHINE_ID."),
+  waitSeconds: z.number().int().min(10).max(600).optional().default(120).describe("How long to wait for the machine to reach running state."),
+});
+export const instaboxWake = server.tool({
+  name: "instabox_wake",
+  description: "Check an InstaBox VM without waking first, then call the exact lifecycle endpoint (/wake for auto-pause, /resume for manual/max-run pause, /start for stopped) and wait until running. Returns retryable cooldown info cleanly when in free-plan cooldown.",
+  inputSchema: instaboxWakeSchema,
+}, async ({ machineId, waitSeconds }) => {
+  try {
+    const result = await ensureInstaboxAwake({ machineId, waitSeconds });
+    return {
+      isError: !result.awake && result.action !== "cooldown",
+      content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+    };
+  } catch (error) {
+    return { isError: true, content: [{ type: "text" as const, text: `Could not wake InstaBox VM: ${(error as Error).message}` }] };
+  }
+});
+
+const instaboxExecSchema = z.object({
+  cmd: z.string().min(1).max(20_000).describe("Shell command to execute inside the InstaBox VM."),
+  cwd: z.string().optional().describe("Optional working directory inside the VM."),
+  timeoutSeconds: z.number().int().min(1).max(600).optional().default(120).describe("Command timeout in seconds (1-600)."),
+  machineId: z.string().optional().describe("Optional InstaBox machine ID (m_...) or name override. Defaults to INSTABOX_MACHINE_ID."),
+});
+export const instaboxExec = server.tool({
+  name: "instabox_exec",
+  description: "Execute a command on the configured InstaBox VM. Automatically wakes/resumes/starts the VM first and holds an activity lease for the duration of the command.",
+  inputSchema: instaboxExecSchema,
+}, async ({ cmd, cwd, timeoutSeconds, machineId }) => {
+  try {
+    const result = await execInstabox(cmd, {
+      machineId,
+      cwd,
+      timeoutSeconds,
+      leaseTaskId: `exec-${randomUUID()}`,
+    });
+    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+  } catch (error) {
+    return { isError: true, content: [{ type: "text" as const, text: `Could not execute InstaBox command: ${(error as Error).message}` }] };
+  }
+});
+
 // --- Video rendering and export tools ---
 const renderVideoSchema = z.object({
-  mode: z.enum(["local", "lambda"]).default("local").describe("Render locally on this MCP server or use AWS Remotion Lambda."),
+  mode: z.enum(["local", "lambda", "instabox"]).default("local").describe("Render locally on this MCP server, via AWS Remotion Lambda, or on the configured auto-waking InstaBox VM."),
   fileName: z.string().optional().describe("Optional MP4 filename for the exported video."),
 });
 export const renderVideo = server.tool({
   name: "render_video",
-  description: "Render the current session's Remotion project to an MP4. Choose local rendering or AWS Remotion Lambda. Returns a job ID; call get_render_status to track progress and obtain the download URL.",
+  description: "Render the current session's Remotion project to an MP4. Choose instabox (auto-waking persistent cloud VM), lambda (AWS Remotion Lambda), or local rendering. Returns a job ID; call get_render_status to track progress and obtain the download URL.",
   inputSchema: renderVideoSchema,
 }, async (params, ctx) => {
   const caller = ctx.client.user();
@@ -655,16 +759,52 @@ export const renderVideo = server.tool({
   const project = getSessionProject(sessionId);
   if (!project) return { isError: true, content: [{ type: "text" as const, text: "No video project exists in this session. Call create_video first." }] };
   try {
+    if (params.mode === "instabox") {
+      const job = await startInstaboxRender(project, params.fileName);
+      return { content: [{ type: "text" as const, text: `Render job created.\nJob ID: ${job.id}\nMode: ${job.mode}\nMachine ID: ${job.machineId}\nStatus: ${job.status}\nCall get_render_status with jobId "${job.id}" to track progress and retrieve the signed MP4 download link (auto-wakes if the VM sleeps).` }] };
+    }
     const job = await startRender(project, params.mode, params.fileName);
     return { content: [{ type: "text" as const, text: `Render job created.\nJob ID: ${job.id}\nMode: ${job.mode}\nStatus: ${job.status}\nCall get_render_status with jobId "${job.id}" to track progress and retrieve the MP4 download link.` }] };
   } catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not start render: ${(error as Error).message}` }] }; }
 });
-const renderStatusSchema = z.object({ jobId: z.string().uuid().describe("The job ID returned by render_video.") });
+const renderStatusSchema = z.object({
+  jobId: z.string().regex(/^(instabox-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).describe("The job ID returned by render_video (plain UUID or instabox-<uuid>)."),
+});
 export const getRenderStatusTool = server.tool({
   name: "get_render_status",
-  description: "Check an MP4 render job's status and progress. When completed, returns a download URL.",
+  description: "Check an MP4 render job's status and progress. Automatically wakes a sleeping InstaBox VM when polling instabox-<uuid> jobs and returns a signed 15-minute download URL when complete.",
   inputSchema: renderStatusSchema,
 }, async ({ jobId }) => {
+  if (isInstaboxJobId(jobId)) {
+    try {
+      const job = await getInstaboxRenderStatus(jobId);
+      if (!job) return { isError: true, content: [{ type: "text" as const, text: "InstaBox render job not found on the configured VM." }] };
+      const lines = [`Job ID: ${job.id}`, `Mode: ${job.mode}`, `Status: ${job.status}`, `Progress: ${job.progress}%`];
+      if (job.retryable) lines.push("Retryable: true");
+      if (job.wakeAction) lines.push(`Wake Action: ${job.wakeAction}`);
+      if (job.cooldownUntil) lines.push(`Cooldown Until: ${job.cooldownUntil}`);
+      if (typeof job.retryAfterSeconds === "number") lines.push(`Retry After Seconds: ${job.retryAfterSeconds}`);
+      if (job.error) lines.push(`Error: ${job.error}`);
+      if (job.logTail) lines.push(`Log Tail:\n${job.logTail}`);
+      if (job.status === "completed") {
+        const secret = process.env.ENGINE_DOWNLOAD_SECRET?.trim() || process.env.PYTHON_WORKER_TOKEN?.trim() || "";
+        if (!secret) {
+          lines.push("Download MP4: unavailable — set ENGINE_DOWNLOAD_SECRET to sign secure download links.");
+        } else {
+          const expires = Math.floor(Date.now() / 1000) + 900;
+          const signature = engineDownloadSignature(job.id, expires, secret, 0);
+          const base = getPublicBaseUrl();
+          const urlPath = `/renders/${job.id}?expires=${expires}&signature=${signature}`;
+          lines.push(`Download MP4 (expires in 15 min): ${base ? `${base}${urlPath}` : urlPath}`);
+        }
+      } else if (job.status !== "failed") {
+        lines.push("Call get_render_status again to refresh progress.");
+      }
+      return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: "text" as const, text: `Could not read InstaBox render status: ${(error as Error).message}` }] };
+    }
+  }
   const job = await getRenderStatus(jobId);
   if (!job) return { isError: true, content: [{ type: "text" as const, text: "Render job not found. Jobs are stored in memory and are lost when the MCP server restarts." }] };
   const lines = [`Job ID: ${job.id}`, `Mode: ${job.mode}`, `Status: ${job.status}`, `Progress: ${job.progress}%`];
@@ -674,7 +814,37 @@ export const getRenderStatusTool = server.tool({
   return { content: [{ type: "text" as const, text: lines.join("\n") }] };
 });
 server.get("/renders/:jobId", async (c) => {
-  const download = await getRenderDownload(c.req.param("jobId"));
+  const jobId = c.req.param("jobId");
+  if (isInstaboxJobId(jobId)) {
+    const expires = Number(c.req.query("expires"));
+    const signature = c.req.query("signature") ?? "";
+    const secret = process.env.ENGINE_DOWNLOAD_SECRET?.trim() || process.env.PYTHON_WORKER_TOKEN?.trim() || "";
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      !secret ||
+      !Number.isSafeInteger(expires) ||
+      expires < now ||
+      expires > now + 901 ||
+      !/^[a-f0-9]{64}$/i.test(signature)
+    ) {
+      return c.text("Download link is invalid or expired.", 403);
+    }
+    const expected = engineDownloadSignature(jobId, expires, secret, 0);
+    if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) {
+      return c.text("Download link is invalid or expired.", 403);
+    }
+    try {
+      const result = await fetchInstaboxRenderDownload(jobId);
+      if (!result || !result.response.body) return c.text("Render not found, not completed, or expired.", 404);
+      c.header("Content-Type", "video/mp4");
+      c.header("Content-Disposition", `attachment; filename="${result.fileName.replace(/"/g, "")}"`);
+      c.header("Cache-Control", "private, no-store");
+      return c.body(result.response.body);
+    } catch (error) {
+      return c.text(`Could not proxy InstaBox render: ${(error as Error).message}`, 502);
+    }
+  }
+  const download = await getRenderDownload(jobId);
   if (!download) return c.text("Render not found, not completed, or expired.", 404);
   c.header("Content-Type", "video/mp4");
   c.header("Content-Disposition", `attachment; filename="${download.fileName.replace(/"/g, "")}"`);

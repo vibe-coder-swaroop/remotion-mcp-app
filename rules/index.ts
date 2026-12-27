@@ -16,8 +16,10 @@ Call these tools to learn specific Remotion topics:
 
 ## Rendering and Export
 
-- **render_video** — Render the current project as an MP4 using local or lambda mode
-- **get_render_status** — Poll render progress and retrieve the MP4 download URL when complete
+- **render_video** — Render the current project as an MP4 using \`local\`, \`lambda\`, or \`instabox\` mode
+- **get_render_status** — Poll render progress and retrieve the MP4 download URL when complete (auto-wakes sleeping InstaBox VMs)
+- **instabox_wake** — Wake/resume/start a sleeping or stopped InstaBox VM and wait until running (surfaces cooldowns cleanly)
+- **instabox_exec** — Run a command on the configured InstaBox VM (auto-wakes first and holds an activity lease)
 
 ## Specialized Video Skills
 
@@ -29,15 +31,15 @@ Call list_video_skills first, then get_video_skill with the selected skill ID be
 
 ## Initialization (Call First)
 
-- **initialize** — Wake up all connected Vercel containers (including the \`librosa 1.1.0\` audio worker), warm JIT caches, and return the unified status map of all connections available in this single MCP server.
+- **initialize** — Wake up all connected backends (the \`librosa 1.1.0\` Vercel container and configured InstaBox render VM), warm JIT caches, and return the unified status map of all connections available in this single MCP server.
 
 ## Quick Start
 
-1. Call **initialize** to wake the connected workers and verify available services
+1. Call **initialize** to wake connected workers/VMs and verify available services
 2. Call **rule_react_code** for the project format reference and exact tool call shape
 3. Build your project as a **files** map: { "/src/Video.tsx": "source code..." }
 4. Call **create_video** with files (and optionally entryFile, title, fps, etc.)
-5. Call **render_video** with \`mode: "local"\` or \`mode: "lambda"\` to export an MP4
+5. Call **render_video** with \`mode: "instabox"\`, \`mode: "lambda"\`, or \`mode: "local"\` to export an MP4
 6. Poll **get_render_status** with the returned job ID until complete, then open the download URL
 7. For edits, call **create_video** again with only the changed files — previous files are preserved automatically
 

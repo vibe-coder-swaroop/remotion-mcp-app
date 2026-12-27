@@ -40,7 +40,7 @@ const LANDING_HTML = `<!doctype html>
       <span class="pill">AUTOMATE</span>
       <span class="pill amber">LEARN</span>
     </div>
-    <p class="note">Single unified MCP hub: call <code>initialize</code> first to wake up connected Vercel containers (<code>librosa 1.1.0</code> worker included) and check all connections. Interactive preview player, <code>create_video</code>, <code>get_dev_signal_kit</code>, and 99 film styles run serverless on Vercel. Set AWS Lambda env vars for cloud MP4 export (<code>mode: "lambda"</code>).</p>
+    <p class="note">Single unified MCP hub: call <code>initialize</code> first to wake up connected Vercel containers (<code>librosa 1.1.0</code> worker included) and your InstaBox render VM, then check all connections. Interactive preview player, <code>create_video</code>, <code>get_dev_signal_kit</code>, and 99 film styles run serverless on Vercel. Configure InstaBox (<code>mode: "instabox"</code>) or AWS Lambda (<code>mode: "lambda"</code>) for cloud MP4 export.</p>
   </main>
   <script>document.getElementById('mcp-url').textContent = location.origin + '/mcp';</script>
 </body>
@@ -66,6 +66,7 @@ export default {
         initializeTool: "initialize",
         connections: {
           librosaConfigured: Boolean(process.env.PYTHON_WORKER_URL && process.env.PYTHON_WORKER_TOKEN),
+          instaboxConfigured: Boolean(process.env.INSTABOX_API_KEY && process.env.INSTABOX_MACHINE_ID),
           lambdaConfigured: Boolean(
             process.env.REMOTION_LAMBDA_REGION &&
             process.env.REMOTION_LAMBDA_FUNCTION_NAME &&
