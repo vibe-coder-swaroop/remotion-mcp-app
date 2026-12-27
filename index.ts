@@ -813,9 +813,120 @@ export const renderVideo = server.tool({
 const renderStatusSchema = z.object({
   jobId: z.string().regex(/^(instabox-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).describe("The job ID returned by render_video (plain UUID or instabox-<uuid>)."),
 });
+function verifyInstaboxSignature(
+  jobId: string,
+  expiresRaw: string | undefined,
+  signature: string,
+): { ok: true; expires: number; signature: string } | { ok: false; status: 403; message: string } {
+  const expires = Number(expiresRaw);
+  const secret = process.env.ENGINE_DOWNLOAD_SECRET?.trim() || process.env.PYTHON_WORKER_TOKEN?.trim() || "";
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    !secret ||
+    !Number.isSafeInteger(expires) ||
+    expires < now ||
+    expires > now + 901 ||
+    !/^[a-f0-9]{64}$/i.test(signature)
+  ) {
+    return { ok: false, status: 403, message: "Preview or download link is invalid or expired." };
+  }
+  const expected = engineDownloadSignature(jobId, expires, secret, 0);
+  if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) {
+    return { ok: false, status: 403, message: "Preview or download link is invalid or expired." };
+  }
+  return { ok: true, expires, signature };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function buildRenderPreviewHtml(opts: {
+  title: string;
+  jobId: string;
+  streamUrl: string;
+  downloadUrl: string;
+  expiresAtUnix?: number;
+}): string {
+  const title = escapeHtml(opts.title);
+  const jobId = escapeHtml(opts.jobId);
+  const streamUrl = escapeHtml(opts.streamUrl);
+  const downloadUrl = escapeHtml(opts.downloadUrl);
+  const expiryNote = opts.expiresAtUnix
+    ? `Signed link expires at ${escapeHtml(new Date(opts.expiresAtUnix * 1000).toISOString().replace("T", " ").slice(0, 19))} UTC. Call <code>get_render_status</code> to generate a fresh link.`
+    : "Local/Lambda renders stay available until the server restarts or expires after 24 hours.";
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Preview: ${title} — Dev Signal (@DevSignal_yt)</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #070d19; color: #f8fafc; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: 100%; max-width: 960px; background: #0f172a; border: 1px solid rgba(56,189,248,.32); border-radius: 20px; padding: 24px; box-shadow: 0 28px 80px rgba(0,0,0,.55); }
+    .header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 2px solid #38bdf8; flex-shrink: 0; }
+    h1 { margin: 0; font-size: 18px; line-height: 1.3; word-break: break-word; }
+    .meta { color: #38bdf8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; margin-top: 2px; word-break: break-all; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 700; text-decoration: none; border: 1px solid #334155; background: #1e293b; color: #f8fafc; transition: opacity .15s ease; }
+    .btn:hover { opacity: .9; }
+    .btn.primary { background: #38bdf8; color: #0b1120; border-color: transparent; }
+    .stage { background: #020617; border: 1px solid #1e293b; border-radius: 14px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 280px; position: relative; }
+    video { display: block; width: 100%; max-height: 75vh; background: #020617; }
+    .status { margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: #111827; border: 1px solid #1e293b; font-size: 12px; color: #94a3b8; line-height: 1.5; }
+    .status.error { border-color: rgba(248,113,113,.45); color: #fecaca; background: rgba(127,29,29,.25); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #e2e8f0; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="header">
+      <div class="brand">
+        <img src="/dev-signal-logo.jpg" alt="Dev Signal logo" />
+        <div>
+          <h1>${title}</h1>
+          <div class="meta">@DevSignal_yt &middot; ${jobId}</div>
+        </div>
+      </div>
+      <div class="actions">
+        <a class="btn primary" href="${downloadUrl}" download>Download MP4</a>
+        <a class="btn" href="${streamUrl}" target="_blank" rel="noopener">Open Raw Stream</a>
+      </div>
+    </div>
+    <div class="stage">
+      <video id="player" controls playsinline preload="metadata" src="${streamUrl}"></video>
+    </div>
+    <div id="status" class="status">${expiryNote} First playback may take a few seconds if the InstaBox render VM is waking up.</div>
+  </main>
+  <script>
+    (function () {
+      var video = document.getElementById("player");
+      var status = document.getElementById("status");
+      if (!video || !status) return;
+      video.addEventListener("error", function () {
+        status.className = "status error";
+        status.textContent = "Could not play this MP4 stream. The signed link may have expired or the InstaBox VM may be waking up or in cooldown — call get_render_status for a fresh link.";
+      });
+    })();
+  </script>
+</body>
+</html>`;
+}
+
 export const getRenderStatusTool = server.tool({
   name: "get_render_status",
-  description: "Check an MP4 render job's status and progress. Automatically wakes a sleeping InstaBox VM when polling instabox-<uuid> jobs and returns a signed 15-minute download URL when complete.",
+  description: "Check an MP4 render job's status and progress. Automatically wakes a sleeping InstaBox VM when polling instabox-<uuid> jobs and returns signed 15-minute Preview MP4 and Download MP4 URLs when complete.",
   inputSchema: renderStatusSchema,
 }, async ({ jobId }) => {
   if (isInstaboxJobId(jobId)) {
@@ -832,13 +943,17 @@ export const getRenderStatusTool = server.tool({
       if (job.status === "completed") {
         const secret = process.env.ENGINE_DOWNLOAD_SECRET?.trim() || process.env.PYTHON_WORKER_TOKEN?.trim() || "";
         if (!secret) {
+          lines.push("Preview MP4: unavailable — set ENGINE_DOWNLOAD_SECRET to sign secure preview links.");
           lines.push("Download MP4: unavailable — set ENGINE_DOWNLOAD_SECRET to sign secure download links.");
         } else {
           const expires = Math.floor(Date.now() / 1000) + 900;
           const signature = engineDownloadSignature(job.id, expires, secret, 0);
           const base = getPublicBaseUrl();
-          const urlPath = `/renders/${job.id}?expires=${expires}&signature=${signature}`;
-          lines.push(`Download MP4 (expires in 15 min): ${base ? `${base}${urlPath}` : urlPath}`);
+          const query = `expires=${expires}&signature=${signature}`;
+          const previewPath = `/renders/${job.id}/preview?${query}`;
+          const downloadPath = `/renders/${job.id}?${query}`;
+          lines.push(`Preview MP4 (expires in 15 min): ${base ? `${base}${previewPath}` : previewPath}`);
+          lines.push(`Download MP4 (expires in 15 min): ${base ? `${base}${downloadPath}` : downloadPath}`);
         }
       } else if (job.status !== "failed") {
         lines.push("Call get_render_status again to refresh progress.");
@@ -852,45 +967,84 @@ export const getRenderStatusTool = server.tool({
   if (!job) return { isError: true, content: [{ type: "text" as const, text: "Render job not found. Jobs are stored in memory and are lost when the MCP server restarts." }] };
   const lines = [`Job ID: ${job.id}`, `Mode: ${job.mode}`, `Status: ${job.status}`, `Progress: ${job.progress}%`];
   if (job.error) lines.push(`Error: ${job.error}`);
-  if (job.status === "completed") lines.push(`Download MP4: ${renderDownloadUrl(job.id)}`);
-  else if (job.status !== "failed") lines.push("Call get_render_status again to refresh progress.");
+  if (job.status === "completed") {
+    const downloadUrl = renderDownloadUrl(job.id);
+    lines.push(`Preview MP4: ${downloadUrl}/preview`);
+    lines.push(`Download MP4: ${downloadUrl}`);
+  } else if (job.status !== "failed") {
+    lines.push("Call get_render_status again to refresh progress.");
+  }
   return { content: [{ type: "text" as const, text: lines.join("\n") }] };
 });
+
+server.get("/renders/:jobId/preview", async (c) => {
+  const jobId = c.req.param("jobId");
+  const encodedJobId = encodeURIComponent(jobId);
+  c.header("Cache-Control", "private, no-store");
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "no-referrer");
+
+  if (isInstaboxJobId(jobId)) {
+    const auth = verifyInstaboxSignature(jobId, c.req.query("expires"), c.req.query("signature") ?? "");
+    if (!auth.ok) return c.text(auth.message, auth.status);
+    const query = `expires=${auth.expires}&signature=${auth.signature}`;
+    return c.html(
+      buildRenderPreviewHtml({
+        title: `Rendered Video (${jobId.slice(9, 17)})`,
+        jobId,
+        streamUrl: `/renders/${encodedJobId}?inline=1&${query}`,
+        downloadUrl: `/renders/${encodedJobId}?${query}`,
+        expiresAtUnix: auth.expires,
+      }),
+    );
+  }
+
+  const job = await getRenderStatus(jobId);
+  if (!job || job.status !== "completed") {
+    return c.text("Render not found, not completed, or expired.", 404);
+  }
+  return c.html(
+    buildRenderPreviewHtml({
+      title: job.fileName,
+      jobId: job.id,
+      streamUrl: `/renders/${encodedJobId}?inline=1`,
+      downloadUrl: `/renders/${encodedJobId}`,
+    }),
+  );
+});
+
 server.get("/renders/:jobId", async (c) => {
   const jobId = c.req.param("jobId");
+  const inline = c.req.query("inline") === "1" || c.req.query("preview") === "1";
+  const disposition = inline ? "inline" : "attachment";
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "no-referrer");
+
   if (isInstaboxJobId(jobId)) {
-    const expires = Number(c.req.query("expires"));
-    const signature = c.req.query("signature") ?? "";
-    const secret = process.env.ENGINE_DOWNLOAD_SECRET?.trim() || process.env.PYTHON_WORKER_TOKEN?.trim() || "";
-    const now = Math.floor(Date.now() / 1000);
-    if (
-      !secret ||
-      !Number.isSafeInteger(expires) ||
-      expires < now ||
-      expires > now + 901 ||
-      !/^[a-f0-9]{64}$/i.test(signature)
-    ) {
-      return c.text("Download link is invalid or expired.", 403);
-    }
-    const expected = engineDownloadSignature(jobId, expires, secret, 0);
-    if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) {
-      return c.text("Download link is invalid or expired.", 403);
-    }
+    const auth = verifyInstaboxSignature(jobId, c.req.query("expires"), c.req.query("signature") ?? "");
+    if (!auth.ok) return c.text(auth.message, auth.status);
     try {
-      const result = await fetchInstaboxRenderDownload(jobId);
+      const range = c.req.header("range");
+      const result = await fetchInstaboxRenderDownload(jobId, undefined, range);
       if (!result || !result.response.body) return c.text("Render not found, not completed, or expired.", 404);
+      const safeName = result.fileName.replace(/["\r\n]/g, "");
       c.header("Content-Type", "video/mp4");
-      c.header("Content-Disposition", `attachment; filename="${result.fileName.replace(/"/g, "")}"`);
+      c.header("Content-Disposition", `${disposition}; filename="${safeName}"`);
       c.header("Cache-Control", "private, no-store");
-      return c.body(result.response.body);
+      for (const header of ["content-length", "accept-ranges", "content-range"]) {
+        const value = result.response.headers.get(header);
+        if (value) c.header(header, value);
+      }
+      return c.body(result.response.body, result.response.status === 206 ? 206 : 200);
     } catch (error) {
       return c.text(`Could not proxy InstaBox render: ${(error as Error).message}`, 502);
     }
   }
   const download = await getRenderDownload(jobId);
   if (!download) return c.text("Render not found, not completed, or expired.", 404);
+  const safeName = download.fileName.replace(/["\r\n]/g, "");
   c.header("Content-Type", "video/mp4");
-  c.header("Content-Disposition", `attachment; filename="${download.fileName.replace(/"/g, "")}"`);
+  c.header("Content-Disposition", `${disposition}; filename="${safeName}"`);
   c.header("Cache-Control", "private, no-store");
   return c.body(download.stream);
 });

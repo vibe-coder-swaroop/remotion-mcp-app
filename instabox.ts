@@ -360,10 +360,12 @@ export async function uploadInstaboxFile(
 export async function downloadInstaboxFile(
   machineId: string | undefined,
   remotePath: string,
+  range?: string,
 ): Promise<Response> {
   const cfg = getInstaboxConfig(machineId);
   const urlPath = `/v1/machines/${encodeURIComponent(cfg.machineId)}/files/content?path=${encodeURIComponent(remotePath)}`;
-  return instaboxFetch(cfg, urlPath, { method: "GET" }, 60_000);
+  const headers = range ? { Range: range } : undefined;
+  return instaboxFetch(cfg, urlPath, { method: "GET", headers }, 60_000);
 }
 
 export async function execInstabox(
@@ -649,6 +651,7 @@ export async function getInstaboxRenderStatus(jobId: string, machineId?: string)
 export async function fetchInstaboxRenderDownload(
   jobId: string,
   machineId?: string,
+  range?: string,
 ): Promise<{ response: Response; fileName: string } | null> {
   const rawUuid = parseInstaboxJobId(jobId);
   if (!rawUuid || !UUID_RE.test(rawUuid)) return null;
@@ -662,7 +665,7 @@ export async function fetchInstaboxRenderDownload(
   if (!statusResp.ok) return null;
   const status = (await statusResp.json()) as InstaboxRenderStatus;
   if (status.status !== "completed") return null;
-  const fileResp = await downloadInstaboxFile(cfg.machineId, `${jobDir}/output.mp4`);
-  if (!fileResp.ok) return null;
+  const fileResp = await downloadInstaboxFile(cfg.machineId, `${jobDir}/output.mp4`, range);
+  if (!fileResp.ok && fileResp.status !== 206) return null;
   return { response: fileResp, fileName: safeFileName(status.fileName) };
 }

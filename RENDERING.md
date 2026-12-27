@@ -44,11 +44,13 @@ Call `render_video` with `mode: "lambda"`. Before using this mode, deploy a Remo
 
 The server deploys the current project to the configured bucket, starts the Lambda render, polls progress through `get_render_status`, and downloads the private output to the server before exposing the same MP4 download route used by local mode.
 
-## Job and download behavior
+## Job, preview, and download behavior
 
-`render_video` returns a job ID: a plain UUID for `local`/`lambda` mode, or `instabox-<uuid>` for `instabox` mode. Call `get_render_status` repeatedly to read progress. When completed, it returns a download URL served by `GET /renders/:jobId`. Set `PUBLIC_MCP_BASE_URL` (or `REMOTION_MCP_PUBLIC_URL` for local/lambda) to make that URL absolute.
+`render_video` returns a job ID: a plain UUID for `local`/`lambda` mode, or `instabox-<uuid>` for `instabox` mode. Call `get_render_status` repeatedly to read progress. When completed, it returns both a browser **Preview MP4** URL (`GET /renders/:jobId/preview`) and a **Download MP4** URL (`GET /renders/:jobId`). Set `PUBLIC_MCP_BASE_URL` (or `REMOTION_MCP_PUBLIC_URL` for local/lambda) to make those URLs absolute.
 
+- `GET /renders/:jobId/preview` renders an HTML5 `<video controls playsinline preload="metadata">` preview page with a Download MP4 button and raw stream link.
+- `GET /renders/:jobId?inline=1` (or `?preview=1`) streams the MP4 with `Content-Disposition: inline` instead of `attachment` and forwards HTTP `Range` headers for InstaBox seeking when supported by the upstream response.
 - `local`/`lambda` jobs are held in memory and are lost if the MCP server restarts; completed MP4 files are retained for up to 24 hours after their last status update and then pruned when another render starts.
-- `instabox` jobs persist `status.json` and `output.mp4` on the VM's `/data` volume and expose HMAC-SHA256 signed 15-minute bearer links.
+- `instabox` jobs persist `status.json` and `output.mp4` on the VM's `/data` volume and expose HMAC-SHA256 signed 15-minute bearer links for both `/renders/:jobId/preview` and `/renders/:jobId`.
 
-The renderer currently exports H.264 MP4 at the project dimensions, frame rate, duration, and props. The interactive browser player remains a preview; MP4 export runs on the MCP server, InstaBox VM, or AWS Lambda.
+The interactive Remotion Player View remains a live code preview inside MCP App clients; MP4 export runs on the MCP server, InstaBox VM, or AWS Lambda using H.264 MP4 at the project dimensions, frame rate, duration, and props.
