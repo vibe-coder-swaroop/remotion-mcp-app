@@ -66,9 +66,70 @@ async function screenshot(pageUrl: string, dir: string, name: string, vertical: 
   if (status !== 200) throw new Error(`${pageUrl} returned HTTP ${status}, so it was not captured.`);
   const png = path.join(dir, `${name}.png`);
   const jpg = path.join(dir, `${name}.jpg`);
-  await run(process.env.CHROMIUM_PATH ?? "chromium", ["--headless=new", "--hide-scrollbars", "--disable-gpu", `--user-data-dir=${path.join(dir, `profile-${name}`)}`, "--force-device-scale-factor=1.5", `--window-size=${vertical ? "860,800" : "1300,480"}`, "--virtual-time-budget=8000", `--screenshot=${png}`, url.href], { timeout: 60000, env: { ...process.env, INSTABOX_HEADLESS: "1" } });
+  await writeFile(png, await capture(url, path.join(dir, `profile-${name}`), vertical ? { width: 860, height: 740 } : { width: 1300, height: 418 }));
   await run("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-q:v", "3", jpg]);
   return `data:image/jpeg;base64,${(await readFile(jpg)).toString("base64")}`;
+}
+
+// Chromium's --screenshot flag paints a blank image for #anchor URLs, so drive the page over DevTools
+// and clip to the anchored element instead.
+async function capture(url: URL, profile: string, size: { width: number; height: number }): Promise<Buffer> {
+  const browser = spawn(process.env.CHROMIUM_PATH ?? "chromium", ["--headless=new", "--hide-scrollbars", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore", env: { ...process.env, INSTABOX_HEADLESS: "1" } });
+  let spawnError: Error | undefined;
+  browser.on("error", (e) => (spawnError = e));
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const timer = setTimeout(() => browser.kill("SIGKILL"), 60000);
+  let socket: WebSocket | undefined;
+  try {
+    let port = "";
+    for (let i = 0; i < 100 && !port; i++) {
+      await sleep(100);
+      if (spawnError) throw spawnError;
+      port = (await readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0];
+    }
+    if (!port) throw new Error("Chromium did not start.");
+    const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
+    const ws = (socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl));
+    await new Promise((resolve, reject) => ((ws.onopen = resolve), (ws.onerror = reject)));
+    const pending = new Map<number, (message: any) => void>();
+    let id = 0;
+    ws.onmessage = (event) => {
+      const message = JSON.parse(String(event.data));
+      pending.get(message.id)?.(message);
+    };
+    ws.onclose = () => pending.forEach((done) => done({ error: { message: "Chromium closed during capture." } }));
+    const send = (method: string, params: object = {}) =>
+      new Promise<any>((resolve, reject) => {
+        pending.set(++id, (m) => (pending.delete(m.id), m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+
+    await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1.5, mobile: false });
+    await send("Page.navigate", { url: url.href });
+    for (let i = 0; i < 100; i++) {
+      await sleep(200);
+      if (await evaluate(`location.hostname === "github.com" && document.readyState === "complete"`)) break;
+    }
+    await sleep(2000);
+    if ((await evaluate("location.hostname")) !== "github.com") throw new Error(`${url.href} did not stay on github.com.`);
+
+    let y = 0;
+    const anchor = decodeURIComponent(url.hash.slice(1));
+    if (anchor) {
+      const id = JSON.stringify(anchor);
+      y = await evaluate(`(() => { const el = document.getElementById(${id}) || document.getElementById("user-content-" + ${id}) || (${id} === "readme" ? document.querySelector("article.markdown-body") : null); return el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16) : -1; })()`);
+      if (y < 0) throw new Error(`No "#${anchor}" section found on ${url.pathname}.`);
+    }
+    const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y, ...size, scale: 1 } });
+    const data = Buffer.from(shot.data, "base64");
+    if (data.length < 20000) throw new Error(`The capture of ${url.href} looks blank, so it was not used.`);
+    return data;
+  } finally {
+    clearTimeout(timer);
+    socket?.close();
+    browser.kill("SIGKILL");
+  }
 }
 
 function align(jobs: { audio: string; script: string }[]): Promise<{ text: string; start: number; end: number }[][]> {

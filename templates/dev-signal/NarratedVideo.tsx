@@ -24,7 +24,7 @@ const Scene: React.FC<{ scene: (typeof SCENES)[number]; index: number }> = ({ sc
   const vertical = height > width;
   // Shorts: keep text inside x 70-930, y 140-1520 so YouTube's own controls do not cover it.
   const box = vertical ? { left: 70, top: 150, width: 860 } : { left: 120, top: 60, width: 1680 };
-  const shot = vertical ? { top: 430, height: 800 } : { top: 260, height: 620 };
+  const shot = vertical ? { top: 430, height: 740 } : { top: 260, height: 540 };
   const captionTop = vertical ? 1310 : 930;
   const t = frame / fps;
   const groups: (typeof scene.words)[] = [];
