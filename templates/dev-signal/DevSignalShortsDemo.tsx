@@ -14,13 +14,13 @@ export default function DevSignalShortsDemo() {
     <AbsoluteFill>
       <Sequence from={0} durationInFrames={90}>
         <ShortsHookScene
-          lineOne="EXPLORER"
-          lineTwo="366 MB?!"
-          cardEyebrow="SHELL MEMORY"
-          cardTitle="explorer.exe"
-          cardStat="366 MB"
-          captionLead="Your taskbar is"
-          captionHighlight="bloated."
+          lineOne="LAYOUT"
+          lineTwo="EXAMPLE"
+          cardEyebrow="PLACEHOLDER"
+          cardTitle="your-tool"
+          cardStat="00 MB"
+          captionLead="Replace with"
+          captionHighlight="real data."
           progress={0.2}
         />
       </Sequence>
@@ -36,13 +36,14 @@ export default function DevSignalShortsDemo() {
 
       <Sequence from={180} durationInFrames={90}>
         <BenchmarkFlipScene
-          headline="Search all of"
-          headlineAccent="C:"
-          oldLabel="Legacy shell"
-          oldValue={2260}
-          newLabel="Rust engine"
-          newValue={45}
+          headline="Example"
+          headlineAccent="benchmark"
+          oldLabel="Tool A (example)"
+          oldValue={100}
+          newLabel="Tool B (example)"
+          newValue={25}
           unit="ms"
+          badgeText="EXAMPLE NUMBERS"
           progress={0.76}
         />
       </Sequence>

@@ -12,6 +12,15 @@ Use this skill whenever generating long-form (`1920x1080`) or YouTube Shorts (`1
 - **Channel Username / Handle:** `@DevSignal_yt` (always use `@DevSignal_yt` in CTAs, watermarks, end cards, and metadata)
 - **Channel Logo Asset:** `assets/dev-signal-logo.jpg` (`1024x1024` glowing `>_~` circular emblem; crop with `borderRadius: "50%"` and `objectFit: "cover"` for avatar badges/end cards, or use the scalable `DevSignalLogoMark` SVG inside lightweight virtual `create_video` bundles when binary images aren't loaded)
 
+## Publishing rule (mandatory)
+Every Dev Signal video must have a voiceover, word-timed captions and real screenshots.
+Make it with `create_dev_signal_video`, which enforces all three:
+1. Write one short script per scene, using only facts checked in the repo's README or docs.
+2. Generate one voiceover file per scene (any text-to-speech) and pass its https URL.
+3. Pass the github.com page to screenshot for each scene. The server captures it, times the captions and renders.
+4. Call `get_render_status` with the returned jobId.
+`get_dev_signal_kit` scenes are layout demos with placeholder data. Do not publish them as they are.
+
 ## Quick Start
 1. Call `get_dev_signal_kit` with `format: "longform"` or `format: "shorts"` to retrieve the complete ready-to-compile virtual file map (`/src/devSignalTheme.ts`, `/src/components.tsx`, `/src/scenes.tsx`, `/src/Video.tsx`), `brandHandle` (`@DevSignal_yt`), and `logoAssetPath` (`assets/dev-signal-logo.jpg`).
 2. Customize the props/copy/real screenshots in `/src/Video.tsx` (keep the shared theme and primitives intact, and keep `@DevSignal_yt` as the channel handle) and call `create_video` with `files: JSON.stringify(kit.files)` plus the kit's recommended `width`, `height`, `fps`, and `durationInFrames`.

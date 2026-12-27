@@ -60,13 +60,14 @@ export default function DevSignalDemo() {
 
       <Sequence from={360} durationInFrames={90}>
         <BenchmarkFlipScene
-          headline="Search all of"
-          headlineAccent="C:"
-          oldLabel="Windows dir /s"
-          oldValue={2260}
-          newLabel="Open-Source Rust"
-          newValue={45}
+          headline="Example"
+          headlineAccent="benchmark"
+          oldLabel="Tool A (example)"
+          oldValue={100}
+          newLabel="Tool B (example)"
+          newValue={25}
           unit="ms"
+          badgeText="EXAMPLE NUMBERS"
           progress={0.96}
         />
       </Sequence>
