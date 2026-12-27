@@ -216,7 +216,7 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
         ws.send(JSON.stringify({ id: myId, method, params }));
       });
     const evaluate = async (expression) =>
-      (await send("Runtime.evaluate", { expression, returnByValue: true }, 10000)).result.value;
+      (await send("Runtime.evaluate", { expression, returnByValue: true }, 25000)).result.value;
 
     await send("Page.enable");
     const results = new Array(pageUrls.length);
@@ -229,12 +229,13 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
     });
 
     for (const [base, items] of groups.entries()) {
-      await send("Page.navigate", { url: base }, 20000);
-      for (let i = 0; i < 60; i++) {
-        await sleep(150);
+      await send("Page.navigate", { url: base }, 30000);
+      await sleep(1000);
+      for (let i = 0; i < 40; i++) {
         if (await evaluate('location.hostname === "github.com" && document.readyState === "complete"')) break;
+        await sleep(400);
       }
-      await sleep(800);
+      await sleep(900);
       if ((await evaluate("location.hostname")) !== "github.com") {
         throw new Error(base + " did not stay on github.com.");
       }
@@ -246,12 +247,12 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
             '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()'
           );
           if (y < 0) throw new Error('No "#' + anchor + '" section found on ' + url.pathname + ".");
-          await sleep(250);
+          await sleep(300);
         } else {
           await evaluate('window.scrollTo({ top: 0, behavior: "instant" })');
-          await sleep(150);
+          await sleep(200);
         }
-        const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 88, fromSurface: true }, 15000);
+        const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 88, fromSurface: true }, 25000);
         const data = Buffer.from(shot.data, "base64");
         if (data.length < 15000) throw new Error("The capture of " + url.href + " looks blank, so it was not used.");
         results[idx] = "data:image/jpeg;base64," + data.toString("base64");
