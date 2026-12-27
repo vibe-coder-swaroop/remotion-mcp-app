@@ -246,3 +246,8 @@ Built with [mcp-use](https://mcp-use.com) and [Remotion](https://remotion.dev). 
 ## MP4 rendering
 
 Both local and AWS Remotion Lambda MP4 export modes are available. See [RENDERING.md](./RENDERING.md) for setup, environment variables, progress polling, and downloads.
+
+## Dev Signal narrated videos
+
+`create_dev_signal_video` needs, on the server: `ffmpeg`, `ffprobe`, Chromium, and Python with `scripts/requirements.txt`.
+Brand fonts (Montserrat and JetBrains Mono, SIL OFL 1.1) are downloaded on first use. Set `WHISPER_PYTHON` to that Python, `WHISPER_MODEL_DIR` to keep the model between restarts, and `CHROMIUM_PATH` if Chromium is not on `PATH`.

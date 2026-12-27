@@ -15,6 +15,7 @@ import { VIDEO_SKILL_CATALOG, VIDEO_SKILLS, VIDEO_SKILL_IDS } from "./skills/ind
 import { getLemoOpuscarStyle, searchLemoOpuscarStyles } from "./skills/lemo-opuscar.js";
 import { getVideoEngineExampleContent, VIDEO_ENGINE_EXAMPLE_IDS } from "./skills/engine-examples.js";
 import { getDevSignalKit } from "./skills/dev-signal-kit.js";
+import { buildNarratedProject, narratedVideoSchema } from "./dev-signal-narrated.js";
 import {
   DEFAULT_META,
   compileAndRespondWithProject,
@@ -132,6 +133,23 @@ export const getDevSignalKitTool = server.tool({
   return { content: [{ type: "text" as const, text: JSON.stringify(kit, null, 2) }] };
 });
 
+export const createDevSignalVideo = server.tool({
+  name: "create_dev_signal_video",
+  description: 'Required way to make a publishable Dev Signal video. Every scene needs a voiceover file, its exact script and a github.com page: the server screenshots the real page, times the captions to the audio and renders the MP4. Returns a render jobId for get_render_status.',
+  inputSchema: narratedVideoSchema,
+}, async (params: z.infer<typeof narratedVideoSchema>) => {
+  try {
+    const project = await buildNarratedProject(params);
+    const parsed = projectVideoSchema.parse(project);
+    const summary = { seconds: Math.round((parsed.durationInFrames / parsed.fps) * 10) / 10, scenes: params.scenes.length, width: parsed.width, height: parsed.height };
+    if (!params.render) return { content: [{ type: "text" as const, text: JSON.stringify({ ...summary, rendered: false }) }] };
+    const job = await startRender(parsed, "local");
+    return { content: [{ type: "text" as const, text: JSON.stringify({ ...summary, jobId: job.id, next: "Call get_render_status with this jobId." }) }] };
+  } catch (error) {
+    return { isError: true, content: [{ type: "text" as const, text: (error as Error).message }] };
+  }
+});
+
 // --- Lemo-Opuscar style discovery (99 styles) ---
 const listFilmStylesSchema = z.object({
   query: z.string().max(120).optional(),
@@ -204,7 +222,7 @@ export const createVideo = server.tool(
       description: "Interactive Remotion video player",
       prefersBorder: false,
       csp: {
-        resourceDomains: ["https://images.unsplash.com", "https://picsum.photos"],
+        resourceDomains: ["https://images.unsplash.com", "https://picsum.photos", "https://fonts.googleapis.com", "https://fonts.gstatic.com"],
       },
     },
   },

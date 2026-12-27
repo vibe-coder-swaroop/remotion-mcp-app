@@ -1,0 +1,164 @@
+// Builds a Dev Signal video that always has a voiceover, word-timed captions and real screenshots.
+import { execFile, spawn } from "node:child_process";
+import { lookup } from "node:dns/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { BlockList, isIP } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { z } from "zod";
+
+const run = promisify(execFile);
+const FPS = 30;
+const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
+
+export const narratedVideoSchema = z.object({
+  format: z.enum(["shorts", "longform"]).optional().default("shorts"),
+  title: z.string().min(1).max(100),
+  series: z.string().min(1).max(40).optional().default("DEV SIGNAL · REPO OF THE DAY"),
+  scenes: z.array(z.object({
+    headline: z.string().min(1).max(44).describe("On-screen headline"),
+    script: z.string().min(10).max(400).describe("Exact words spoken in this scene's voiceover"),
+    voiceoverUrl: z.string().max(7_000_000).describe("https URL or data:audio/... URI of this scene's voiceover"),
+    pageUrl: z.string().url().max(300).describe("https://github.com/... page the server screenshots for this scene"),
+  })).min(1).max(8),
+  render: z.boolean().optional().default(true).describe("Start an MP4 render straight away"),
+});
+export type NarratedInput = z.infer<typeof narratedVideoSchema>;
+
+const blocked = new BlockList();
+for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16], ["224.0.0.0", 3]] as const) blocked.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]] as const) blocked.addSubnet(net, bits, "ipv6");
+
+// The MCP endpoint is public, so never fetch from private or local addresses.
+async function assertPublicHttps(url: URL): Promise<void> {
+  if (url.protocol !== "https:") throw new Error("Only https URLs are allowed.");
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const addresses = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true });
+  if (addresses.some((a) => a.address.toLowerCase().startsWith("::ffff:") || blocked.check(a.address, a.family === 6 ? "ipv6" : "ipv4"))) throw new Error("URL resolves to a private address.");
+}
+
+async function fetchAudio(source: string): Promise<Buffer> {
+  const inline = /^data:audio\/[\w.+-]+;base64,(.+)$/s.exec(source);
+  if (inline) return Buffer.from(inline[1], "base64");
+  let url = new URL(source);
+  for (let hop = 0; hop < 4; hop++) {
+    await assertPublicHttps(url);
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(30000) });
+    if (response.status >= 300 && response.status < 400) { url = new URL(response.headers.get("location") ?? "", url); continue; }
+    if (!response.ok || !response.body) throw new Error(`Voiceover download failed with HTTP ${response.status}.`);
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      size += chunk.length;
+      if (size > MAX_AUDIO_BYTES) throw new Error("Voiceover is larger than 5 MB.");
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+  throw new Error("Too many redirects.");
+}
+
+async function screenshot(pageUrl: string, dir: string, name: string, vertical: boolean): Promise<string> {
+  const url = new URL(pageUrl);
+  if (url.protocol !== "https:" || url.hostname !== "github.com") throw new Error("pageUrl must be an https://github.com/ page.");
+  const status = await fetch(url, { signal: AbortSignal.timeout(20000) }).then((r) => r.status);
+  if (status !== 200) throw new Error(`${pageUrl} returned HTTP ${status}, so it was not captured.`);
+  const png = path.join(dir, `${name}.png`);
+  const jpg = path.join(dir, `${name}.jpg`);
+  await run(process.env.CHROMIUM_PATH ?? "chromium", ["--headless=new", "--hide-scrollbars", "--disable-gpu", `--user-data-dir=${path.join(dir, `profile-${name}`)}`, "--force-device-scale-factor=1.5", `--window-size=${vertical ? "860,800" : "1300,480"}`, "--virtual-time-budget=8000", `--screenshot=${png}`, url.href], { timeout: 60000, env: { ...process.env, INSTABOX_HEADLESS: "1" } });
+  await run("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-q:v", "3", jpg]);
+  return `data:image/jpeg;base64,${(await readFile(jpg)).toString("base64")}`;
+}
+
+function align(jobs: { audio: string; script: string }[]): Promise<{ text: string; start: number; end: number }[][]> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.env.WHISPER_PYTHON ?? "python3", [path.join(process.cwd(), "scripts/align_words.py")], { timeout: 180000 });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`Caption timing failed: ${err.trim().split("\n").pop()}`))));
+    child.stdin.end(JSON.stringify(jobs));
+  });
+}
+
+const FONT_SOURCES: Record<string, string> = {
+  "Montserrat.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf",
+  "JetBrainsMono.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf",
+};
+
+// Fonts (SIL OFL 1.1) are downloaded once and cached, so no binaries live in the repository.
+async function fontUri(file: string): Promise<string> {
+  const dir = process.env.DEV_SIGNAL_FONT_DIR ?? path.join(os.homedir(), ".cache/dev-signal-fonts");
+  const target = path.join(dir, file);
+  let data = await readFile(target).catch(() => null);
+  if (!data) {
+    const response = await fetch(FONT_SOURCES[file], { signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new Error(`Font download failed with HTTP ${response.status}.`);
+    data = Buffer.from(await response.arrayBuffer());
+    await mkdir(dir, { recursive: true });
+    await writeFile(target, data);
+  }
+  return `data:font/ttf;base64,${data.toString("base64")}`;
+}
+
+let busy = false;
+
+export async function buildNarratedProject(input: NarratedInput) {
+  if (busy) throw new Error("Another Dev Signal video is being prepared. Try again shortly.");
+  busy = true;
+  const dir = await mkdtemp(path.join(os.tmpdir(), "dev-signal-"));
+  try {
+    const vertical = input.format === "shorts";
+    const audio: { file: string; uri: string; seconds: number }[] = [];
+    for (const [i, scene] of input.scenes.entries()) {
+      const raw = path.join(dir, `raw-${i}`);
+      const file = path.join(dir, `voice-${i}.mp3`);
+      await writeFile(raw, await fetchAudio(scene.voiceoverUrl));
+      // Re-encode and level to YouTube loudness; this also rejects anything that is not audio.
+      await run("ffmpeg", ["-y", "-loglevel", "error", "-protocol_whitelist", "file", "-i", raw, "-vn", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "44100", "-b:a", "128k", file], { timeout: 60000 });
+      const probe = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
+      const seconds = Number(probe.stdout.trim());
+      if (!(seconds > 0.8 && seconds <= 60)) throw new Error(`Scene ${i + 1}: voiceover must be 0.8 to 60 seconds long.`);
+      audio.push({ file, seconds, uri: `data:audio/mpeg;base64,${(await readFile(file)).toString("base64")}` });
+    }
+    const words = await align(input.scenes.map((s, i) => ({ audio: audio[i].file, script: s.script })));
+    const capturedOn = new Date().toISOString().slice(0, 10);
+    const scenes = [];
+    for (const [i, scene] of input.scenes.entries()) {
+      const url = new URL(scene.pageUrl);
+      scenes.push({
+        headline: scene.headline,
+        pageLabel: `${url.hostname}${url.pathname}`,
+        capturedOn,
+        screenshot: await screenshot(scene.pageUrl, dir, `shot-${i}`, vertical),
+        audio: audio[i].uri,
+        words: words[i],
+        durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
+      });
+    }
+    const template = (name: string) => readFile(path.join(process.cwd(), "templates/dev-signal", name), "utf8");
+    const fonts = { display: await fontUri("Montserrat.ttf"), mono: await fontUri("JetBrainsMono.ttf") };
+    return {
+      title: input.title,
+      compositionId: "Main",
+      width: vertical ? 1080 : 1920,
+      height: vertical ? 1920 : 1080,
+      fps: FPS,
+      durationInFrames: scenes.reduce((sum, s) => sum + s.durationInFrames, 0),
+      entryFile: "/src/Video.tsx",
+      files: {
+        "/src/Video.tsx": await template("NarratedVideo.tsx"),
+        "/src/devSignalTheme.ts": await template("devSignalTheme.ts"),
+        "/src/data.ts": `export const SERIES = ${JSON.stringify(input.series)};\nexport const FONTS = ${JSON.stringify(fonts)};\nexport const SCENES = ${JSON.stringify(scenes)};\n`,
+      },
+      defaultProps: {},
+      inputProps: {},
+    };
+  } finally {
+    busy = false;
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}

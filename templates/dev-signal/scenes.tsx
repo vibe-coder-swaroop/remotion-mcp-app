@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Img, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { DEV_SIGNAL, type DevSignalPillar } from "./devSignalTheme";
 import {
   DevSignalLogoMark,
@@ -300,6 +300,7 @@ export const LicenseSpotlightScene: React.FC<{
   captionPrefix?: string;
   captionHighlight: string;
   captionSuffix?: string;
+  captureLabel?: string;
   progress?: number;
 }> = ({
   repoPath,
@@ -310,6 +311,7 @@ export const LicenseSpotlightScene: React.FC<{
   captionPrefix = "needs",
   captionHighlight,
   captionSuffix = "before commercial SaaS",
+  captureLabel,
   progress = 0.48,
 }) => {
   const frame = useCurrentFrame();
@@ -337,7 +339,7 @@ export const LicenseSpotlightScene: React.FC<{
       >
         <MacWindowFrame
           title={`${repoPath} · LICENSE`}
-          statusBadge="LIVE CAPTURE"
+          statusBadge={captureLabel}
           width={1420}
         >
           <div
@@ -612,7 +614,7 @@ export const ShortsHookScene: React.FC<{
         style={{
           alignItems: "center",
           justifyContent: "center",
-          padding: "120px 64px",
+          padding: "120px 150px 120px 70px",
           gap: 56,
         }}
       >
@@ -712,10 +714,12 @@ export const HeroSonarRevealScene: React.FC<{
   toolName: string;
   subtitle: string;
   badgeText?: string;
+  logoSrc?: string;
   progress?: number;
 }> = ({
   toolName,
   subtitle,
+  logoSrc,
   badgeText = `MEET ${toolName.toUpperCase()}!`,
   progress = 0.36,
 }) => {
@@ -772,7 +776,7 @@ export const HeroSonarRevealScene: React.FC<{
         style={{
           alignItems: "center",
           justifyContent: "center",
-          padding: "120px 64px",
+          padding: "120px 150px 120px 70px",
         }}
       >
         <PixelSparkBurst size={420} startFrame={6} style={{ position: "absolute", top: "24%" }} />
@@ -790,7 +794,13 @@ export const HeroSonarRevealScene: React.FC<{
             transform: `scale(${0.68 + iconPop * 0.32})`,
           }}
         >
-          <DevSignalLogoMark size={180} glow={false} />
+          {logoSrc ? (
+            <Img src={logoSrc} style={{ width: 200, height: 200, objectFit: "contain" }} />
+          ) : (
+            <span style={{ fontFamily: DEV_SIGNAL.typography.display, fontSize: 150, fontWeight: 900, color: DEV_SIGNAL.colors.midnight }}>
+              {toolName.charAt(0).toUpperCase()}
+            </span>
+          )}
         </div>
 
         <div
@@ -845,6 +855,7 @@ export const BenchmarkFlipScene: React.FC<{
   newValue: number;
   unit?: string;
   badgeText?: string;
+  resultLabel?: string;
   progress?: number;
 }> = ({
   headline,
@@ -855,6 +866,7 @@ export const BenchmarkFlipScene: React.FC<{
   newValue,
   unit = "ms",
   badgeText = "README BENCHMARK",
+  resultLabel = "DIFFERENCE",
   progress = 0.72,
 }) => {
   const frame = useCurrentFrame();
@@ -881,7 +893,7 @@ export const BenchmarkFlipScene: React.FC<{
         style={{
           alignItems: "center",
           justifyContent: "center",
-          padding: isVertical ? "120px 64px" : "120px 140px",
+          padding: isVertical ? "120px 150px 120px 70px" : "120px 140px",
           gap: isVertical ? 54 : 42,
         }}
       >
@@ -1010,8 +1022,7 @@ export const BenchmarkFlipScene: React.FC<{
           lightSurface
           words={[
             { text: `${Math.max(1, Math.round(oldValue / Math.max(1, newValue)))}x`, active: true, accent: "amber" },
-            { text: "FASTER" },
-            { text: "LOCALLY" },
+            { text: resultLabel },
           ]}
         />
       </AbsoluteFill>
@@ -1044,7 +1055,7 @@ export const ShortsCtaScene: React.FC<{
         style={{
           alignItems: "center",
           justifyContent: "center",
-          padding: "140px 64px",
+          padding: "140px 150px 140px 70px",
         }}
       >
         <DevSignalLogoMark size={180} />
@@ -1053,7 +1064,7 @@ export const ShortsCtaScene: React.FC<{
             marginTop: 58,
             textAlign: "center",
             fontFamily: DEV_SIGNAL.typography.display,
-            fontSize: 102,
+            fontSize: 84,
             fontWeight: 900,
             lineHeight: 0.98,
             transform: `rotate(-3deg) scale(${0.9 + pop * 0.1})`,

@@ -1,5 +1,5 @@
-import React from "react";
-import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import React, { useEffect, useState } from "react";
+import { AbsoluteFill, continueRender, delayRender, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import {
   DEV_SIGNAL,
   seededRand,
@@ -88,6 +88,20 @@ export const DevSignalLogoMark: React.FC<{
   );
 };
 
+// Load the brand fonts so renders do not depend on what the machine has installed.
+const useBrandFonts = () => {
+  const [handle] = useState(() => delayRender("brand fonts"));
+  useEffect(() => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,600;0,700;0,800;0,900;1,800&family=JetBrains+Mono:wght@500;700;800&display=swap";
+    const done = () => continueRender(handle);
+    link.onload = () => Promise.all([document.fonts.load("900 40px Montserrat"), document.fonts.load("700 20px 'JetBrains Mono'")]).then(done, done);
+    link.onerror = done;
+    document.head.appendChild(link);
+  }, [handle]);
+};
+
 export const SignalProgressBar: React.FC<{
   progress: number;
   label?: string;
@@ -99,6 +113,7 @@ export const SignalProgressBar: React.FC<{
   polarity = "dark",
   compact = false,
 }) => {
+  useBrandFonts();
   const frame = useCurrentFrame();
   const clamped = Math.max(0, Math.min(1, progress));
   const isLight = polarity === "light";
@@ -112,7 +127,7 @@ export const SignalProgressBar: React.FC<{
         top: 0,
         left: 0,
         right: 0,
-        padding: compact ? "38px 46px 0" : "26px 56px 0",
+        padding: compact ? "150px 150px 0 70px" : "26px 56px 0",
         zIndex: 40,
         pointerEvents: "none",
       }}
