@@ -216,7 +216,7 @@ export const RoadmapAgendaScene: React.FC<{
               });
               return (
                 <div
-                  key={item.num}
+                  key={`${item.num}-${idx}`}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -502,7 +502,7 @@ export const ArchitectureFlowScene: React.FC<{
             });
             return (
               <div
-                key={node}
+                key={`${node}-${idx}`}
                 style={{
                   position: "relative",
                   zIndex: 10,
@@ -877,7 +877,10 @@ export const BenchmarkFlipScene: React.FC<{
     fps,
     config: DEV_SIGNAL.motion.springCrisp,
   });
-  const newRatio = Math.max(0.06, Math.min(1, newValue / Math.max(1, oldValue)));
+  const maxValue = Math.max(1, oldValue, newValue);
+  const oldRatio = Math.max(0.06, Math.min(1, oldValue / maxValue));
+  const newRatio = Math.max(0.06, Math.min(1, newValue / maxValue));
+  const foldChange = Math.max(1, Math.round(maxValue / Math.max(1, Math.min(oldValue, newValue))));
   const shownOld = Math.round(oldValue * barProgress);
   const shownNew = Math.round(newValue * barProgress);
 
@@ -949,7 +952,7 @@ export const BenchmarkFlipScene: React.FC<{
                 marginTop: 22,
                 height: isVertical ? 26 : 22,
                 borderRadius: 999,
-                width: `${barProgress * 100}%`,
+                width: `${barProgress * oldRatio * 100}%`,
                 backgroundColor: "#FECDD3",
               }}
             />
@@ -1021,7 +1024,7 @@ export const BenchmarkFlipScene: React.FC<{
           fontSize={isVertical ? 56 : 52}
           lightSurface
           words={[
-            { text: `${Math.max(1, Math.round(oldValue / Math.max(1, newValue)))}x`, active: true, accent: "amber" },
+            { text: `${foldChange}x`, active: true, accent: "amber" },
             { text: resultLabel },
           ]}
         />

@@ -476,6 +476,7 @@ function PlayerView({
   return (
     <PlayerErrorBoundary onError={onPlayerError} dark={dark}>
       <div
+        ref={containerRef}
         style={{
           position: "relative",
           width: "100%",
@@ -711,7 +712,7 @@ function RemotionPlayerWidgetInner() {
     void sendFollowUpMessage({
       prompt: `The project had a compilation error:\n\n\`${compileError}\`\n\nPlease fix the files and call create_video again.`,
     }).catch(() => {});
-  }, [compileError, sendFollowUpMessage]);
+  }, [compileError, data?.compileError, sendFollowUpMessage]);
 
   // --- Player error handler ---
   const handlePlayerError = useCallback(

@@ -56,8 +56,13 @@ process.on("SIGTERM", async () => {
 // --- Initialization & unified connection status ---
 
 function getPublicBaseUrl(): string | null {
-  const configured = process.env.PUBLIC_MCP_BASE_URL?.trim().replace(/\/+$/, "");
-  if (configured) return configured;
+  const configured =
+    process.env.PUBLIC_MCP_BASE_URL?.trim() ||
+    process.env.REMOTION_MCP_PUBLIC_URL?.trim() ||
+    "";
+  if (configured) {
+    return `${configured.startsWith("http://") || configured.startsWith("https://") ? "" : "https://"}${configured.replace(/\/+$/, "")}`;
+  }
   const vercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || process.env.VERCEL_URL?.trim();
   return vercelUrl ? `https://${vercelUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "")}` : null;
 }
@@ -710,22 +715,25 @@ export const getEngineJobOutput = server.tool({
     const job = await callEngineWorker(`/v1/jobs/${jobId}`);
     if (job.status !== "completed") return { isError: true, content: [{ type: "text" as const, text: `Job is ${job.status}; call get_engine_job_status again after it completes.` }] };
     if (job.output_kind === "json") return { content: [{ type: "text" as const, text: JSON.stringify(job.result, null, 2) }] };
-    const secret = process.env.ENGINE_DOWNLOAD_SECRET ?? process.env.PYTHON_WORKER_TOKEN;
+    const secret = process.env.ENGINE_DOWNLOAD_SECRET?.trim() || process.env.PYTHON_WORKER_TOKEN?.trim();
     if (!secret) throw new Error("Set ENGINE_DOWNLOAD_SECRET to sign secure MP4 download links.");
     const expires = Math.floor(Date.now() / 1000) + 900;
     const signature = engineDownloadSignature(jobId, expires, secret, index);
-    const base = process.env.PUBLIC_MCP_BASE_URL?.replace(/\/+$/, "");
+    const base = getPublicBaseUrl();
     const path = `/engine-jobs/${jobId}/output?index=${index}&expires=${expires}&signature=${signature}`;
     return { content: [{ type: "text" as const, text: JSON.stringify({ jobId, fileName: job.files?.[index]?.name ?? job.file_name ?? "manim-render.mp4", outputIndex: index, downloadUrl: base ? `${base}${path}` : path, expiresInSeconds: 900 }, null, 2) }] };
   } catch (error) { return { isError: true, content: [{ type: "text" as const, text: `Could not retrieve engine output: ${(error as Error).message}` }] }; }
 });
+const STRICT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 server.get("/engine-jobs/:jobId/output", async (c) => {
   const jobId = c.req.param("jobId");
-  if (!/^[0-9a-f-]{36}$/i.test(jobId)) return c.text("Invalid job ID.", 400);
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "no-referrer");
+  if (!STRICT_UUID_RE.test(jobId)) return c.text("Invalid job ID.", 400);
   const expires = Number(c.req.query("expires"));
   const index = Number(c.req.query("index") ?? "0");
   const signature = c.req.query("signature") ?? "";
-  const secret = process.env.ENGINE_DOWNLOAD_SECRET ?? process.env.PYTHON_WORKER_TOKEN ?? "";
+  const secret = process.env.ENGINE_DOWNLOAD_SECRET?.trim() || process.env.PYTHON_WORKER_TOKEN?.trim() || "";
   const now = Math.floor(Date.now() / 1000);
   if (!secret || !Number.isSafeInteger(expires) || expires < now || expires > now + 901 || !Number.isSafeInteger(index) || index < 0 || index > 100 || !/^[a-f0-9]{64}$/i.test(signature)) return c.text("Download link is invalid or expired.", 403);
   const expected = engineDownloadSignature(jobId, expires, secret, index);
@@ -734,8 +742,11 @@ server.get("/engine-jobs/:jobId/output", async (c) => {
     const { baseUrl, token } = getEngineWorkerConfig();
     const upstream = await fetch(`${baseUrl}/v1/jobs/${jobId}/output?index=${index}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60000) });
     if (!upstream.ok || !upstream.body) return c.text("Engine output is unavailable or expired.", upstream.status === 404 ? 404 : 502);
+    const rawDisp = upstream.headers.get("content-disposition")?.replace(/[\r\n]/g, "") ?? `attachment; filename="manim-${jobId}.mp4"`;
+    const inline = c.req.query("inline") === "1" || c.req.query("preview") === "1";
+    const disp = inline ? rawDisp.replace(/^attachment;/i, "inline;") : rawDisp;
     c.header("Content-Type", upstream.headers.get("content-type") ?? "video/mp4");
-    c.header("Content-Disposition", upstream.headers.get("content-disposition") ?? `attachment; filename="manim-${jobId}.mp4"`);
+    c.header("Content-Disposition", disp);
     c.header("Cache-Control", "private, no-store");
     return c.body(upstream.body);
   } catch (error) { return c.text(`Could not proxy engine output: ${(error as Error).message}`, 502); }
@@ -867,6 +878,7 @@ function buildRenderPreviewHtml(opts: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
+  <link rel="icon" href="/dev-signal-logo.jpg" type="image/jpeg" />
   <title>Preview: ${title} — Dev Signal (@DevSignal_yt)</title>
   <style>
     :root { color-scheme: dark; }

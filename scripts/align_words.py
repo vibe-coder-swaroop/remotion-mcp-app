@@ -12,16 +12,20 @@ model = WhisperModel("base.en", device="cpu", compute_type="int8",
 out = []
 for job in jobs:
     segments, _ = model.transcribe(job["audio"], word_timestamps=True, language="en")
-    heard = [(norm(w.word), w.start, w.end) for s in segments for w in s.words]
+    heard = [(norm(w.word), w.start, w.end) for s in segments for w in (s.words or [])]
+    heard = [h for h in heard if h[0]]
     words = job["script"].split()
     times = [None] * len(words)
-    matcher = difflib.SequenceMatcher(a=[norm(w) for w in words], b=[h[0] for h in heard], autojunk=False)
+    norm_words = [norm(w) for w in words]
+    word_idx = [idx for idx, nw in enumerate(norm_words) if nw]
+    matcher = difflib.SequenceMatcher(a=[norm_words[idx] for idx in word_idx], b=[h[0] for h in heard], autojunk=False)
     for a, b, size in matcher.get_matching_blocks():
         for k in range(size):
-            times[a + k] = (heard[b + k][1], heard[b + k][2])
+            times[word_idx[a + k]] = (heard[b + k][1], heard[b + k][2])
     matched = sum(t is not None for t in times)
-    if not heard or matched < 0.5 * len(words):
-        sys.exit(f"Voiceover does not match its script ({matched}/{len(words)} words matched).")
+    required = len(word_idx)
+    if not heard or required == 0 or matched < 0.5 * required:
+        sys.exit(f"Voiceover does not match its script ({matched}/{required} words matched).")
     end_of_audio = heard[-1][2]
     i = 0
     while i < len(words):  # spread unmatched words over the gap between matched neighbours

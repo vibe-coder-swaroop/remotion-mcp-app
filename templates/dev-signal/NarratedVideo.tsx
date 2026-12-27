@@ -14,7 +14,9 @@ const useFonts = () => {
       ([["DSMontserrat", FONTS.display], ["DSJetBrainsMono", FONTS.mono]] as const).map(([name, src]) =>
         new FontFace(name, `url(${src})`, { weight: "100 900" }).load().then((face) => (document.fonts as any).add(face)),
       ),
-    ).finally(() => continueRender(handle));
+    )
+      .catch(() => undefined)
+      .finally(() => continueRender(handle));
   }, [handle]);
 };
 
@@ -33,7 +35,7 @@ const Scene: React.FC<{ scene: (typeof SCENES)[number]; index: number }> = ({ sc
     const size = scene.words.length - i === 4 ? 2 : 3;
     groups.push(scene.words.slice(i, (i += size)));
   }
-  const group = [...groups].reverse().find((g) => t >= g[0].start) ?? groups[0];
+  const group = [...groups].reverse().find((g) => t >= g[0].start) ?? groups[0] ?? [];
   const active = [...group].reverse().find((w) => t >= w.start) ?? group[0];
   const progress = (index + frame / durationInFrames) / SCENES.length;
   const enter = interpolate(frame, [0, 8], [0, 1], { extrapolateRight: "clamp" });
@@ -63,15 +65,17 @@ const Scene: React.FC<{ scene: (typeof SCENES)[number]; index: number }> = ({ sc
           SCREENSHOT · {scene.capturedOn}
         </div>
       </div>
-      <div style={{ position: "absolute", left: box.left, top: captionTop, width: box.width, display: "flex", justifyContent: "center" }}>
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 14, padding: "18px 28px", borderRadius: 26, background: "rgba(5,9,18,0.94)", fontFamily: DISPLAY, fontWeight: 800, fontSize: 50, color: C.white }}>
-          {group.map((w, i) => (
-            <span key={i} style={{ padding: "0 10px", borderRadius: 12, background: w === active ? C.signalBlue : "transparent", color: w === active ? C.abyss : C.white }}>
-              {w.text}
-            </span>
-          ))}
+      {group.length > 0 ? (
+        <div style={{ position: "absolute", left: box.left, top: captionTop, width: box.width, display: "flex", justifyContent: "center" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 14, padding: "18px 28px", borderRadius: 26, background: "rgba(5,9,18,0.94)", fontFamily: DISPLAY, fontWeight: 800, fontSize: 50, color: C.white }}>
+            {group.map((w, i) => (
+              <span key={i} style={{ padding: "0 10px", borderRadius: 12, background: w === active ? C.signalBlue : "transparent", color: w === active ? C.abyss : C.white }}>
+                {w.text}
+              </span>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
       {index === SCENES.length - 1 ? (
         <div style={{ position: "absolute", left: box.left, top: vertical ? 1448 : 1006, width: box.width, textAlign: "center", fontFamily: DISPLAY, fontWeight: 900, fontSize: 38, color: C.signalBlue }}>
           Follow {DEV_SIGNAL.brand.handle}

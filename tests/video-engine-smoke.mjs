@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { build as esbuildBuild } from "esbuild";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
@@ -11,6 +11,8 @@ const repoRoot = process.cwd();
 // node_modules exactly as it does for normal Remotion projects.
 const scratch = await mkdtemp(join(repoRoot, ".remotion-engine-smoke-"));
 const outputRoot = resolve(process.env.VIDEO_ENGINE_SMOKE_OUTPUT ?? "artifacts/video-engine-smoke");
+
+try {
 await mkdir(outputRoot, { recursive: true });
 
 async function importTypeScript(relativePath) {
@@ -117,3 +119,6 @@ assert.match(examples["blender"].execution, /external Blender MCP server/i);
 console.log("SKIP blender render: requires a separately configured Blender MCP server and running Blender instance");
 
 console.log("PASS Remotion-native engine smoke tests. Manim and librosa MP4/audio-analysis smoke tests run in worker/tests/smoke.py.");
+} finally {
+  await rm(scratch, { recursive: true, force: true });
+}

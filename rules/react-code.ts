@@ -25,8 +25,8 @@ Strict contract:
 ## Supported Imports
 
 Use normal imports inside files:
-- \`remotion\` 4.0.505, including \`Solid\`, \`CanvasImage\`, \`HtmlInCanvas\`, \`Sequence\`, \`Series\`, \`Audio\`, \`Video\`, and \`OffthreadVideo\`
-- \`@remotion/transitions\` 4.0.505 and its presentation entry points
+- \`remotion\` 4.0.551, including \`Solid\`, \`CanvasImage\`, \`HtmlInCanvas\`, \`Sequence\`, \`Series\`, \`Audio\`, \`Video\`, and \`OffthreadVideo\`
+- \`@remotion/transitions\` 4.0.551 and its presentation entry points
 - React and other npm packages that are installed in this MCP app
 
 Do not assume every package in the Remotion ecosystem is installed. In particular, do not import optional packages such as \`@remotion/effects\`, \`@remotion/media\`, \`@remotion/captions\`, \`@remotion/gif\`, \`@remotion/lottie\`, or \`@remotion/three\` unless the runtime is expanded to include them.

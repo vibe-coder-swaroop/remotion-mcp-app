@@ -92,8 +92,13 @@ export const DevSignalLogoMark: React.FC<{
 const useBrandFonts = () => {
   const [handle] = useState(() => delayRender("brand fonts"));
   useEffect(() => {
+    if (document.querySelector('link[data-dev-signal-fonts="1"]')) {
+      continueRender(handle);
+      return;
+    }
     const link = document.createElement("link");
     link.rel = "stylesheet";
+    link.dataset.devSignalFonts = "1";
     link.href = "https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,600;0,700;0,800;0,900;1,800&family=JetBrains+Mono:wght@500;700;800&display=swap";
     const done = () => continueRender(handle);
     link.onload = () => Promise.all([document.fonts.load("900 40px Montserrat"), document.fonts.load("700 20px 'JetBrains Mono'")]).then(done, done);
@@ -361,7 +366,7 @@ export const MacWindowFrame: React.FC<{
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-          {DEV_SIGNAL.chrome.macDots.map((dot) => (
+          {DEV_SIGNAL.chrome.macDots.map((dot: string) => (
             <span
               key={dot}
               style={{

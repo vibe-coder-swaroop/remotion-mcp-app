@@ -164,7 +164,8 @@ export async function ensureInstaboxAwake(options?: {
 }): Promise<InstaboxWakeResult> {
   const startedAt = Date.now();
   const cfg = getInstaboxConfig(options?.machineId);
-  const waitMs = Math.max(10, Math.min(600, options?.waitSeconds ?? 120)) * 1_000;
+  const maxWaitSeconds = process.env.VERCEL ? 45 : 600;
+  const waitMs = Math.max(10, Math.min(maxWaitSeconds, options?.waitSeconds ?? (process.env.VERCEL ? 45 : 120))) * 1_000;
   const deadlineMs = startedAt + waitMs;
 
   let machine: Record<string, any>;

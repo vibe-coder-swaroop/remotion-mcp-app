@@ -11,16 +11,16 @@ Use this skill whenever generating long-form (1920x1080) or YouTube Shorts (1080
 Every Dev Signal video must have a voiceover, word-timed captions and real screenshots.
 Make it with \`create_dev_signal_video\`, which enforces all three:
 1. Write one short script per scene, using only facts checked in the repo's README or docs.
-2. Generate one voiceover file per scene (any text-to-speech) and pass its https URL.
-3. Pass the github.com page to screenshot for each scene. The server captures it, times the captions and renders.
-4. Call \`get_render_status\` with the returned jobId.
+2. Generate one voiceover file per scene (any text-to-speech) and pass its https URL or \`data:audio/...\` base64 URI.
+3. Pass the github.com page to screenshot for each scene. The server (or configured auto-waking InstaBox VM) captures it, times the captions and renders.
+4. Call \`get_render_status\` with the returned jobId for Preview MP4 and Download MP4 links.
 \`get_dev_signal_kit\` scenes are layout demos with placeholder data. Do not publish them as they are.
 
 ## Quick Start
 1. Call \`get_dev_signal_kit\` with \`format: "longform"\` or \`format: "shorts"\` to retrieve the ready-to-compile virtual file map (\`/src/devSignalTheme.ts\`, \`/src/components.tsx\`, \`/src/scenes.tsx\`, \`/src/Video.tsx\`), \`brandHandle\` (\`@DevSignal_yt\`), and \`logoAssetPath\` (\`assets/dev-signal-logo.jpg\`).
 2. Replace demo copy and insert real repo screenshots/benchmarks in \`/src/Video.tsx\`, keeping the shared theme tokens, \`@DevSignal_yt\` handle, and frame-driven primitives intact.
 3. Call \`create_video\` with \`files: JSON.stringify(kit.files)\` plus the kit's recommended \`width\`, \`height\`, \`fps\`, and \`durationInFrames\`.
-4. Call \`render_video\` (\`local\` or \`lambda\`) to export MP4.
+4. Call \`render_video\` (\`instabox\`, \`lambda\`, or \`local\`) to export MP4.
 
 ## Visual Law
 - **Dual-Polarity Rhythm:** 70% Midnight (\`#0B1120\` / \`#111827\`) for hooks, demos, reveals, architecture, and CTAs; 30% Frost-Slate (\`#F1F5F9\` drafting grid) for roadmaps, license fine print, and benchmarks.

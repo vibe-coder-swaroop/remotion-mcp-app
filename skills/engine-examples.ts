@@ -115,7 +115,7 @@ const EXAMPLES: Record<VideoEngineExampleId, Record<string, unknown>> = {
   "lemo-opuscar": {
     name: "Lemo-Opuscar — 99 film styles",
     execution: "Remotion-native composition authored from a selected guide.",
-    workflow: ["Call list_film_styles to search all 99 styles.", "Call get_film_style with the selected slug to load the complete guide and attribution.", "Author original Remotion components from the guide; do not copy protected film footage or assets.", "Call create_video with styleId and the complete source files.", "Call render_video with local or lambda mode."],
+    workflow: ["Call list_film_styles to search all 99 styles.", "Call get_film_style with the selected slug to load the complete guide and attribution.", "Author original Remotion components from the guide; do not copy protected film footage or assets.", "Call create_video with styleId and the complete source files.", "Call render_video with instabox, local, or lambda mode."],
     nextTools: ["list_film_styles", "get_film_style", "create_video", "render_video"],
     licensing: "The bundled STYLE.md guides remain CC BY-NC 4.0. Credit Lemo-Opuscar by Lemomo (LemoLab), link the upstream repository and license, and state modifications."
   },

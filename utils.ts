@@ -486,6 +486,16 @@ export async function compileAndRespondWithProject(
     }
   }
 
+  let bundle: string;
+  try {
+    bundle = await compileProjectBundle(files, entryFile);
+  } catch (error) {
+    return failProject(`Project compilation error: ${(error as Error).message}`, meta, {
+      defaultProps,
+      inputProps,
+    });
+  }
+
   const currentState: SessionProjectState = {
     title,
     compositionId,
@@ -499,16 +509,6 @@ export async function compileAndRespondWithProject(
     inputProps: cloneRecord(inputProps),
   };
   rememberSessionProject(sessionId, currentState);
-
-  let bundle: string;
-  try {
-    bundle = await compileProjectBundle(files, entryFile);
-  } catch (error) {
-    return failProject(`Project compilation error: ${(error as Error).message}`, meta, {
-      defaultProps,
-      inputProps,
-    });
-  }
 
   const projectData: VideoProjectData = buildProjectData(meta, {
     bundle,

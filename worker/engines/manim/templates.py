@@ -75,6 +75,7 @@ class GeneratedScene(MovingCameraScene):
             elif run: runs.append(run); run = []
         runs.append(run)
         curves = [VMobject(color=BLUE, stroke_width=6).set_points_as_corners(r) for r in runs if len(r) > 1]
+        if not curves: raise ValueError("No continuous plotted segment fits within the computed y range")
         self.play(FadeIn(heading), Create(axes))
         for c in curves: self.play(Create(c, rate_func=linear), run_time=2.4 / len(curves))
         longest = max(curves, key=lambda c: c.get_arc_length())

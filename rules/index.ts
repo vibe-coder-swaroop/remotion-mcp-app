@@ -1,6 +1,6 @@
 export const RULE_INDEX = `# Remotion MCP — Project-Based Video Creation
 
-Create videos using multi-file React/Remotion projects. The runtime is aligned with Remotion 4.0.505.
+Create videos using multi-file React/Remotion projects. The runtime is aligned with Remotion 4.0.551.
 
 ## Available Rules
 

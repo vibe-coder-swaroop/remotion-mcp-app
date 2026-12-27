@@ -81,7 +81,11 @@ async function assertPublicHttps(url) {
 
 async function fetchAudio(source) {
   const inline = /^data:audio\\/[\\w.+-]+;base64,(.+)$/s.exec(source);
-  if (inline) return Buffer.from(inline[1], "base64");
+  if (inline) {
+    const decoded = Buffer.from(inline[1], "base64");
+    if (decoded.length > MAX_AUDIO_BYTES) throw new Error("Voiceover is larger than 5 MB.");
+    return decoded;
+  }
   let url = new URL(source);
   for (let hop = 0; hop < 4; hop++) {
     await assertPublicHttps(url);
@@ -313,21 +317,25 @@ async function fontUri(file) {
   return "data:font/ttf;base64," + data.toString("base64");
 }
 
+function shQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\\\''") + "'";
+}
+
 function ensureWhisperVenv() {
   const venvDir = path.join(RENDER_ROOT, "venv");
   const venvPython = path.join(venvDir, "bin", "python");
   let ready = false;
   if (fs.existsSync(venvPython)) {
     try {
-      execSync(JSON.stringify(venvPython) + ' -c "import faster_whisper"', { stdio: "ignore" });
+      execSync(shQuote(venvPython) + ' -c "import faster_whisper"', { stdio: "ignore" });
       ready = true;
     } catch {
       ready = false;
     }
   }
   if (!ready) {
-    execSync("python3 -m venv " + JSON.stringify(venvDir), { stdio: "inherit" });
-    execSync(JSON.stringify(venvPython) + " -m pip install --no-cache-dir -q 'faster-whisper==1.2.1' 'av>=12,<16'", {
+    execSync("python3 -m venv " + shQuote(venvDir), { stdio: "inherit" });
+    execSync(shQuote(venvPython) + " -m pip install --no-cache-dir -q 'faster-whisper==1.2.1' 'av>=12,<16'", {
       stdio: "inherit",
     });
   }
@@ -399,6 +407,24 @@ try {
   writeStatus("preparing", 30);
   const capturedOn = new Date().toISOString().slice(0, 10);
   const checkedBases = new Set();
+  const checkGithubBase = async (initialBase, rawLabel) => {
+    let target = new URL(initialBase);
+    for (let hop = 0; hop < 4; hop++) {
+      if (target.protocol !== "https:" || target.hostname !== "github.com") {
+        throw new Error(rawLabel + " redirected outside https://github.com/ (" + target.href + ").");
+      }
+      const resp = await fetch(target, { redirect: "manual", signal: AbortSignal.timeout(20000) });
+      if (resp.status >= 300 && resp.status < 400) {
+        const location = resp.headers.get("location");
+        if (!location) throw new Error(rawLabel + " returned redirect without Location header.");
+        target = new URL(location, target);
+        continue;
+      }
+      if (resp.status !== 200) throw new Error(rawLabel + " returned HTTP " + resp.status + ", so it was not captured.");
+      return;
+    }
+    throw new Error(rawLabel + " caused too many redirects.");
+  };
   for (const scene of input.scenes) {
     const url = new URL(scene.pageUrl);
     if (url.protocol !== "https:" || url.hostname !== "github.com") {
@@ -406,8 +432,7 @@ try {
     }
     const base = url.origin + url.pathname;
     if (!checkedBases.has(base)) {
-      const status = await fetch(base, { signal: AbortSignal.timeout(20000) }).then((r) => r.status);
-      if (status !== 200) throw new Error(scene.pageUrl + " returned HTTP " + status + ", so it was not captured.");
+      await checkGithubBase(base, scene.pageUrl);
       checkedBases.add(base);
     }
   }

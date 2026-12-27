@@ -14,6 +14,20 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["index.ts", "mcp-env.d.ts", "types.ts", "utils.ts", "rules/**/*", "views/**/*", ".mcp-use/**/*.d.ts"],
+  "include": [
+    "index.ts",
+    "dev-signal-narrated.ts",
+    "instabox.ts",
+    "instabox-narrated.ts",
+    "mcp-env.d.ts",
+    "observability.ts",
+    "rendering.ts",
+    "types.ts",
+    "utils.ts",
+    "rules/**/*",
+    "skills/**/*",
+    "views/**/*",
+    ".mcp-use/**/*.d.ts"
+  ],
   "exclude": ["node_modules", "dist", ".mcp-use"]
 }

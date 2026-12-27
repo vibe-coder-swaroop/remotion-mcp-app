@@ -73,7 +73,10 @@ else:
             blocks = librosa.util.sync(feats, sync); starts = np.concatenate([[0.0], librosa.frames_to_time(sync, sr=sr, hop_length=HOP)])[: blocks.shape[1]]
             k = int(np.clip(round(duration / 12), 1, 16)); k = min(k, blocks.shape[1])
             bounds = [0.0, *[float(starts[i]) for i in librosa.segment.agglomerative(blocks, k) if starts[i] > 0.5]] if k > 1 else [0.0]
-            ends = [*bounds[1:], duration]; level = lambda a, b: float(rms[(times[: len(rms)] >= a) & (times[: len(rms)] < b)].mean() if b - a > 0.05 else 0)
+            ends = [*bounds[1:], duration]
+            def level(a, b):
+                mask = (times[: len(rms)] >= a) & (times[: len(rms)] < b)
+                return float(rms[mask].mean()) if b - a > 0.05 and np.any(mask) else 0.0
             top = max(level(a, b) for a, b in zip(bounds, ends)) or 1
             result["segments"] = [{"start_seconds": round(a, 3), "end_seconds": round(b, 3), "energy": round(level(a, b) / top, 3)} for a, b in zip(bounds, ends)]
 json.dump(result, open("result.json", "w"))

@@ -98,11 +98,14 @@ def _prune_old_jobs() -> None:
 
 
 def _series(values: np.ndarray, times: np.ndarray, points: int = 400) -> dict:
-    n = min(points, len(values))
-    idx = np.linspace(0, len(values), n + 1).astype(int)
+    length = min(len(values), len(times))
+    if length == 0:
+        return {"times_seconds": [], "values": []}
+    n = min(points, length)
+    idx = np.linspace(0, length, n + 1).astype(int)
     return {
-        "times_seconds": [round(float(times[i]), 3) for i in idx[:-1]],
-        "values": [round(float(np.mean(values[a:b])), 5) for a, b in zip(idx, idx[1:])],
+        "times_seconds": [round(float(times[a]), 3) for a, b in zip(idx, idx[1:]) if b > a],
+        "values": [round(float(np.mean(values[a:b])), 5) for a, b in zip(idx, idx[1:]) if b > a],
     }
 
 

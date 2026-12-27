@@ -143,8 +143,16 @@ export async function getRenderStatus(jobId: string): Promise<RenderJob | null> 
   return job;
 }
 export function renderDownloadUrl(jobId: string): string {
-  const baseUrl = process.env.REMOTION_MCP_PUBLIC_URL?.replace(/\/+$/, "");
-  return `${baseUrl || ""}/renders/${encodeURIComponent(jobId)}`;
+  const configured =
+    process.env.REMOTION_MCP_PUBLIC_URL?.trim() ||
+    process.env.PUBLIC_MCP_BASE_URL?.trim() ||
+    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() ||
+    process.env.VERCEL_URL?.trim() ||
+    "";
+  const baseUrl = configured
+    ? `${configured.startsWith("http://") || configured.startsWith("https://") ? "" : "https://"}${configured.replace(/\/+$/, "")}`
+    : "";
+  return `${baseUrl}/renders/${encodeURIComponent(jobId)}`;
 }
 export async function getRenderDownload(jobId: string): Promise<{ stream: ReadableStream; fileName: string } | null> {
   const job = jobs.get(jobId); if (!job || job.status !== "completed") return null;

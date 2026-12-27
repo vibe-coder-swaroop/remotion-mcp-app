@@ -40,7 +40,11 @@ async function assertPublicHttps(url: URL): Promise<void> {
 
 async function fetchAudio(source: string): Promise<Buffer> {
   const inline = /^data:audio\/[\w.+-]+;base64,(.+)$/s.exec(source);
-  if (inline) return Buffer.from(inline[1], "base64");
+  if (inline) {
+    const decoded = Buffer.from(inline[1], "base64");
+    if (decoded.length > MAX_AUDIO_BYTES) throw new Error("Voiceover is larger than 5 MB.");
+    return decoded;
+  }
   let url = new URL(source);
   for (let hop = 0; hop < 4; hop++) {
     await assertPublicHttps(url);
@@ -59,11 +63,29 @@ async function fetchAudio(source: string): Promise<Buffer> {
   throw new Error("Too many redirects.");
 }
 
+async function checkGithubPage(initialUrl: URL): Promise<void> {
+  let url = new URL(initialUrl.origin + initialUrl.pathname);
+  for (let hop = 0; hop < 4; hop++) {
+    if (url.protocol !== "https:" || url.hostname !== "github.com") {
+      throw new Error(`pageUrl redirected outside https://github.com/ (${url.href}).`);
+    }
+    const resp = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20000) });
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get("location");
+      if (!location) throw new Error(`${initialUrl.href} returned redirect without Location header.`);
+      url = new URL(location, url);
+      continue;
+    }
+    if (resp.status !== 200) throw new Error(`${initialUrl.href} returned HTTP ${resp.status}, so it was not captured.`);
+    return;
+  }
+  throw new Error(`${initialUrl.href} caused too many redirects.`);
+}
+
 async function screenshot(pageUrl: string, dir: string, name: string, vertical: boolean): Promise<string> {
   const url = new URL(pageUrl);
   if (url.protocol !== "https:" || url.hostname !== "github.com") throw new Error("pageUrl must be an https://github.com/ page.");
-  const status = await fetch(url, { signal: AbortSignal.timeout(20000) }).then((r) => r.status);
-  if (status !== 200) throw new Error(`${pageUrl} returned HTTP ${status}, so it was not captured.`);
+  await checkGithubPage(url);
   const png = path.join(dir, `${name}.png`);
   const jpg = path.join(dir, `${name}.jpg`);
   await writeFile(png, await capture(url, path.join(dir, `profile-${name}`), vertical ? { width: 860, height: 740 } : { width: 1300, height: 418 }));
@@ -72,23 +94,25 @@ async function screenshot(pageUrl: string, dir: string, name: string, vertical: 
 }
 
 // Chromium's --screenshot flag paints a blank image for #anchor URLs, so drive the page over DevTools
-// and clip to the anchored element instead.
+// and scroll to the anchored element before capturing.
 async function capture(url: URL, profile: string, size: { width: number; height: number }): Promise<Buffer> {
-  const browser = spawn(
-    process.env.CHROMIUM_PATH ?? "chromium",
-    [
-      "--headless=new",
-      "--hide-scrollbars",
-      "--use-gl=angle",
-      "--use-angle=swiftshader-webgl",
-      "--enable-unsafe-swiftshader",
-      "--disable-dev-shm-usage",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profile}`,
-      "about:blank",
-    ],
-    { stdio: "ignore", env: { ...process.env, INSTABOX_HEADLESS: "1" } },
-  );
+  const chromiumPath = process.env.CHROMIUM_PATH ?? "chromium";
+  const isShell = path.basename(chromiumPath).includes("headless-shell");
+  const args = [
+    isShell ? "--headless" : "--headless=new",
+    "--hide-scrollbars",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    `--window-size=${size.width},${size.height}`,
+    "--force-device-scale-factor=1.5",
+    "--disable-threaded-animation",
+    "--disable-threaded-scrolling",
+    "--disable-checker-imaging",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profile}`,
+    "about:blank",
+  ];
+  const browser = spawn(chromiumPath, args, { stdio: "ignore" });
   let spawnError: Error | undefined;
   browser.on("error", (e) => (spawnError = e));
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -106,8 +130,10 @@ async function capture(url: URL, profile: string, size: { width: number; height:
       port = (await readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0];
     }
     if (!port) throw new Error("Chromium did not start.");
-    const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
-    const ws = (socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl));
+    const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl?: string }[];
+    const pageTarget = targets.find((t) => t.type === "page");
+    if (!pageTarget?.webSocketDebuggerUrl) throw new Error("Chromium page target not found.");
+    const ws = (socket = new WebSocket(pageTarget.webSocketDebuggerUrl));
     await new Promise((resolve, reject) => ((ws.onopen = resolve), (ws.onerror = reject)));
     let id = 0;
     ws.onmessage = (event) => {
@@ -115,20 +141,34 @@ async function capture(url: URL, profile: string, size: { width: number; height:
       pending.get(message.id)?.(message);
     };
     ws.onclose = () => pending.forEach((done) => done({ error: { message: "Chromium closed during capture." } }));
-    const send = (method: string, params: object = {}) =>
+    const send = (method: string, params: object = {}, ms = 25000) =>
       new Promise<any>((resolve, reject) => {
-        pending.set(++id, (m) => (pending.delete(m.id), m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
-        ws.send(JSON.stringify({ id, method, params }));
+        if (ws.readyState !== WebSocket.OPEN) {
+          reject(new Error("Chromium DevTools socket is not open."));
+          return;
+        }
+        const myId = ++id;
+        const t = setTimeout(() => {
+          pending.delete(myId);
+          reject(new Error(`${method} timed out after ${ms}ms`));
+        }, ms);
+        pending.set(myId, (m) => {
+          clearTimeout(t);
+          pending.delete(myId);
+          m.error ? reject(new Error(m.error.message)) : resolve(m.result);
+        });
+        ws.send(JSON.stringify({ id: myId, method, params }));
       });
-    const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+    const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true }, 25000)).result.value;
 
-    await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1.5, mobile: false });
-    await send("Page.navigate", { url: `${url.origin}${url.pathname}` });
-    for (let i = 0; i < 100; i++) {
-      await sleep(200);
+    await send("Page.enable");
+    await send("Page.navigate", { url: `${url.origin}${url.pathname}` }, 30000);
+    await sleep(1000);
+    for (let i = 0; i < 40; i++) {
       if (await evaluate(`location.hostname === "github.com" && document.readyState === "complete"`)) break;
+      await sleep(400);
     }
-    await sleep(1200);
+    await sleep(900);
     if ((await evaluate("location.hostname")) !== "github.com") throw new Error(`${url.href} did not stay on github.com.`);
 
     const anchor = decodeURIComponent(url.hash.slice(1));
@@ -136,9 +176,9 @@ async function capture(url: URL, profile: string, size: { width: number; height:
       const id = JSON.stringify(anchor);
       const y = await evaluate(`(() => { const el = document.getElementById(${id}) || document.getElementById("user-content-" + ${id}) || (${id} === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()`);
       if (y < 0) throw new Error(`No "#${anchor}" section found on ${url.pathname}.`);
-      await sleep(400);
+      await sleep(300);
     }
-    const shot = await send("Page.captureScreenshot", { format: "png" });
+    const shot = await send("Page.captureScreenshot", { format: "png", fromSurface: true }, 25000);
     const data = Buffer.from(shot.data, "base64");
     if (data.length < 20000) throw new Error(`The capture of ${url.href} looks blank, so it was not used.`);
     return data;
@@ -157,7 +197,17 @@ function align(jobs: { audio: string; script: string }[]): Promise<{ text: strin
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
     child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`Caption timing failed: ${err.trim().split("\n").pop()}`))));
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(`Caption timing failed: ${err.trim().split("\n").pop()}`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(out));
+      } catch (e) {
+        reject(new Error(`Invalid alignment JSON: ${(e as Error).message}`));
+      }
+    });
     child.stdin.end(JSON.stringify(jobs));
   });
 }

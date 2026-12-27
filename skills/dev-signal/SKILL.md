@@ -16,15 +16,15 @@ Use this skill whenever generating long-form (`1920x1080`) or YouTube Shorts (`1
 Every Dev Signal video must have a voiceover, word-timed captions and real screenshots.
 Make it with `create_dev_signal_video`, which enforces all three:
 1. Write one short script per scene, using only facts checked in the repo's README or docs.
-2. Generate one voiceover file per scene (any text-to-speech) and pass its https URL.
-3. Pass the github.com page to screenshot for each scene. The server captures it, times the captions and renders.
-4. Call `get_render_status` with the returned jobId.
+2. Generate one voiceover file per scene (any text-to-speech) and pass its https URL or `data:audio/...` base64 URI.
+3. Pass the github.com page to screenshot for each scene. The server (or configured auto-waking InstaBox VM) captures it, times the captions and renders.
+4. Call `get_render_status` with the returned jobId for Preview MP4 and Download MP4 links.
 `get_dev_signal_kit` scenes are layout demos with placeholder data. Do not publish them as they are.
 
 ## Quick Start
 1. Call `get_dev_signal_kit` with `format: "longform"` or `format: "shorts"` to retrieve the complete ready-to-compile virtual file map (`/src/devSignalTheme.ts`, `/src/components.tsx`, `/src/scenes.tsx`, `/src/Video.tsx`), `brandHandle` (`@DevSignal_yt`), and `logoAssetPath` (`assets/dev-signal-logo.jpg`).
 2. Customize the props/copy/real screenshots in `/src/Video.tsx` (keep the shared theme and primitives intact, and keep `@DevSignal_yt` as the channel handle) and call `create_video` with `files: JSON.stringify(kit.files)` plus the kit's recommended `width`, `height`, `fps`, and `durationInFrames`.
-3. Call `render_video` (`local` or `lambda`) to export the MP4.
+3. Call `render_video` (`instabox`, `lambda`, or `local`) to export the MP4.
 
 ## Brand Identity & Visual Law
 - **Dual-Polarity Rhythm (no rainbow chaos):**

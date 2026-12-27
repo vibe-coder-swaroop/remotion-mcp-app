@@ -48,7 +48,7 @@ return (
 
 Directions: "from-left", "from-right", "from-top", "from-bottom"
 
-\`crossZoom()\` and \`filmBurn()\` are available in the installed Remotion 4.0.505 runtime. Use them intentionally: cross-zoom works well for spatial continuity, while film-burn is a stylized transition that should match the requested visual language.
+\`crossZoom()\` and \`filmBurn()\` are available in the installed Remotion 4.0.551 runtime. Use them intentionally: cross-zoom works well for spatial continuity, while film-burn is a stylized transition that should match the requested visual language.
 
 ## Timing
 - linearTiming({ durationInFrames: 20 })

@@ -23,5 +23,5 @@ The user has stated that permission to use Lemo-Opuscar was obtained. Keep a cop
 - ManimCE and librosa run in a separate FastAPI worker, not in the Node MCP process. Set `PYTHON_WORKER_URL` and `PYTHON_WORKER_TOKEN`; see `worker/README.md`.
 - The worker accepts structured Manim templates and base64 audio only. It does not accept arbitrary scripts, shell commands, or remote URLs.
 - Blender still requires a separate Blender installation and Blender MCP connection.
-- Remotion consumes the Manim MP4/timing JSON; final MP4 export remains available through `render_video` (local or Lambda).
+- Remotion consumes the Manim MP4/timing JSON; final MP4 export remains available through `render_video` (InstaBox, local, or Lambda).
 - Third-party fonts, music, footage, models, photographs, maps, trademarks and character designs retain their original terms.

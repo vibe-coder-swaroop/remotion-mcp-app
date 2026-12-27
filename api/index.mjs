@@ -65,12 +65,12 @@ export default {
         mcpEndpoint: `${url.origin}/mcp`,
         initializeTool: "initialize",
         connections: {
-          librosaConfigured: Boolean(process.env.PYTHON_WORKER_URL && process.env.PYTHON_WORKER_TOKEN),
-          instaboxConfigured: Boolean(process.env.INSTABOX_API_KEY && process.env.INSTABOX_MACHINE_ID),
+          librosaConfigured: Boolean(process.env.PYTHON_WORKER_URL?.trim() && process.env.PYTHON_WORKER_TOKEN?.trim()),
+          instaboxConfigured: Boolean(process.env.INSTABOX_API_KEY?.trim() && process.env.INSTABOX_MACHINE_ID?.trim()),
           lambdaConfigured: Boolean(
-            process.env.REMOTION_LAMBDA_REGION &&
-            process.env.REMOTION_LAMBDA_FUNCTION_NAME &&
-            process.env.REMOTION_LAMBDA_BUCKET_NAME
+            process.env.REMOTION_LAMBDA_REGION?.trim() &&
+            process.env.REMOTION_LAMBDA_FUNCTION_NAME?.trim() &&
+            process.env.REMOTION_LAMBDA_BUCKET_NAME?.trim()
           ),
         },
       });
