@@ -19,7 +19,7 @@ Call these tools to learn specific Remotion topics:
 - **render_video** — Render the current project as an MP4 using \`local\`, \`lambda\`, or \`instabox\` mode
 - **get_render_status** — Poll render progress and retrieve the browser Preview MP4 (\`/renders/:jobId/preview\`) and Download MP4 (\`/renders/:jobId\`) URLs when complete (auto-wakes sleeping InstaBox VMs)
 - **instabox_wake** — Wake/resume/start a sleeping or stopped InstaBox VM and wait until running (surfaces cooldowns cleanly)
-- **instabox_exec** — Run a command on the configured InstaBox VM (auto-wakes first and holds an activity lease)
+- **instabox_exec** — Run a command on the configured InstaBox VM (disabled unless \`INSTABOX_ENABLE_EXEC=true\`)
 
 ## Specialized Video Skills
 

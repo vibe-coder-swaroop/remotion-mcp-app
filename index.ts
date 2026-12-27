@@ -781,9 +781,21 @@ const instaboxExecSchema = z.object({
 });
 export const instaboxExec = server.tool({
   name: "instabox_exec",
-  description: "Execute a command on the configured InstaBox VM. Automatically wakes/resumes/starts the VM first and holds an activity lease for the duration of the command.",
+  description: "Disabled unless INSTABOX_ENABLE_EXEC=true is set on the server. Execute a command on the configured InstaBox VM. Automatically wakes/resumes/starts the VM first and holds an activity lease for the duration of the command.",
   inputSchema: instaboxExecSchema,
 }, async ({ cmd, cwd, timeoutSeconds, machineId }) => {
+  // This server has no sign-in, so arbitrary shell execution stays off unless explicitly opted in.
+  if (process.env.INSTABOX_ENABLE_EXEC !== "true") {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text" as const,
+          text: "instabox_exec is disabled. Set INSTABOX_ENABLE_EXEC=true only on a server that untrusted callers cannot reach.",
+        },
+      ],
+    };
+  }
   try {
     const result = await execInstabox(cmd, {
       machineId,

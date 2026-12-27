@@ -187,7 +187,7 @@ This repository includes an original, reusable YouTube channel design system for
 
 Three MP4 export backends are available via `render_video`:
 
-- **`mode: "instabox"` (auto-waking cloud VM):** persistent Linux VM with Remotion, Chromium, activity leases, automatic `/wake` / `/resume` / `/start` handling, cooldown reporting, and HMAC-signed 15-minute `/renders/instabox-<uuid>/preview` and `/renders/instabox-<uuid>` URLs. Use `instabox_wake` and `instabox_exec` to inspect or maintain the VM directly.
+- **`mode: "instabox"` (auto-waking cloud VM):** persistent Linux VM with Remotion, Chromium, activity leases, automatic `/wake` / `/resume` / `/start` handling, cooldown reporting, and HMAC-signed 15-minute `/renders/instabox-<uuid>/preview` and `/renders/instabox-<uuid>` URLs. Use `instabox_wake` to wake the VM; `instabox_exec` is disabled unless `INSTABOX_ENABLE_EXEC=true`.
 - **`mode: "lambda"` (AWS Remotion Lambda):** deploys a per-render site to S3, renders on Lambda, and exposes `/renders/:jobId/preview` and `/renders/:jobId`.
 - **`mode: "local"`:** bundles and renders on the MCP server host (requires Node.js, Chromium dependencies, and FFmpeg; not available inside Vercel Functions).
 
@@ -209,6 +209,7 @@ Copy `.env.example` to `.env` for local development or configure these in Vercel
 | `INSTABOX_MACHINE_ID` | InstaBox machine ID (`m_...`) or machine name |
 | `INSTABOX_API_BASE_URL` | Optional override (default `https://api.instabox.sh`) |
 | `INSTABOX_RENDER_ROOT` | Optional persistent VM root (default `/data/home/remotion-mcp-render`) |
+| `INSTABOX_ENABLE_EXEC` | Set to `true` to enable `instabox_exec` (off by default because this server has no sign-in) |
 | `REMOTION_LAMBDA_REGION` | AWS region for `mode: "lambda"` |
 | `REMOTION_LAMBDA_FUNCTION_NAME` | Pre-deployed Remotion Lambda function name |
 | `REMOTION_LAMBDA_BUCKET_NAME` | Existing Remotion Lambda S3 bucket name |
