@@ -1,0 +1,514 @@
+import { randomUUID } from "node:crypto";
+import type { NarratedInput } from "./dev-signal-narrated.js";
+import {
+  acquireActivityLease,
+  ensureInstaboxAwake,
+  execInstabox,
+  getInstaboxConfig,
+  releaseActivityLease,
+  safeFileName,
+  shellQuote,
+  uploadInstaboxFile,
+} from "./instabox.js";
+import { DEV_SIGNAL_SHARED_FILES } from "./skills/dev-signal-kit.js";
+import {
+  DEV_SIGNAL_ALIGN_WORDS_PY,
+  DEV_SIGNAL_NARRATED_VIDEO_TSX,
+} from "./skills/dev-signal-narrated-assets.js";
+
+function buildNarratedRunnerScript(cfg: {
+  renderRoot: string;
+  jobDir: string;
+  projectDir: string;
+  jobId: string;
+  fileName: string;
+}): string {
+  return `import { execFile, execSync, spawn } from "node:child_process";
+import { lookup } from "node:dns/promises";
+import fs from "node:fs";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { BlockList, isIP } from "node:net";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const RENDER_ROOT = ${JSON.stringify(cfg.renderRoot)};
+const JOB_DIR = ${JSON.stringify(cfg.jobDir)};
+const PROJECT_DIR = ${JSON.stringify(cfg.projectDir)};
+const JOB_ID = ${JSON.stringify(cfg.jobId)};
+const FILE_NAME = ${JSON.stringify(cfg.fileName)};
+const STATUS_PATH = path.join(JOB_DIR, "status.json");
+const OUTPUT_PATH = path.join(JOB_DIR, "output.mp4");
+const FPS = 30;
+const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
+
+function writeStatus(status, progress, error) {
+  const tmp = STATUS_PATH + ".tmp";
+  fs.writeFileSync(
+    tmp,
+    JSON.stringify({ id: JOB_ID, mode: "instabox", status, progress, fileName: FILE_NAME, ...(error ? { error } : {}) })
+  );
+  fs.renameSync(tmp, STATUS_PATH);
+}
+
+const blocked = new BlockList();
+for (const [net, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+  ["224.0.0.0", 3],
+]) blocked.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [
+  ["::", 127],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+]) blocked.addSubnet(net, bits, "ipv6");
+
+async function assertPublicHttps(url) {
+  if (url.protocol !== "https:") throw new Error("Only https URLs are allowed.");
+  const host = url.hostname.replace(/^\\[|\\]$/g, "");
+  const addresses = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true });
+  if (addresses.some((a) => a.address.toLowerCase().startsWith("::ffff:") || blocked.check(a.address, a.family === 6 ? "ipv6" : "ipv4"))) {
+    throw new Error("URL resolves to a private address.");
+  }
+}
+
+async function fetchAudio(source) {
+  const inline = /^data:audio\\/[\\w.+-]+;base64,(.+)$/s.exec(source);
+  if (inline) return Buffer.from(inline[1], "base64");
+  let url = new URL(source);
+  for (let hop = 0; hop < 4; hop++) {
+    await assertPublicHttps(url);
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(30000) });
+    if (response.status >= 300 && response.status < 400) {
+      url = new URL(response.headers.get("location") ?? "", url);
+      continue;
+    }
+    if (!response.ok || !response.body) throw new Error("Voiceover download failed with HTTP " + response.status + ".");
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > MAX_AUDIO_BYTES) throw new Error("Voiceover is larger than 5 MB.");
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+  throw new Error("Too many redirects.");
+}
+
+async function findMediaBins() {
+  let compositorDir = null;
+  const remotionDir = path.join(RENDER_ROOT, "node_modules", "@remotion");
+  const entries = await readdir(remotionDir).catch(() => []);
+  for (const name of entries) {
+    if (name.startsWith("compositor-")) {
+      const candidate = path.join(remotionDir, name);
+      if (fs.existsSync(path.join(candidate, "ffmpeg")) && fs.existsSync(path.join(candidate, "ffprobe"))) {
+        compositorDir = candidate;
+        break;
+      }
+    }
+  }
+  const hasSystem = (cmd) => {
+    try {
+      execSync("command -v " + cmd, { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const useBundled = Boolean(compositorDir && (!hasSystem("ffmpeg") || !hasSystem("ffprobe")));
+  const env = useBundled
+    ? {
+        ...process.env,
+        LD_LIBRARY_PATH: compositorDir + (process.env.LD_LIBRARY_PATH ? ":" + process.env.LD_LIBRARY_PATH : ""),
+      }
+    : process.env;
+  return {
+    ffmpeg: useBundled ? path.join(compositorDir, "ffmpeg") : "ffmpeg",
+    ffprobe: useBundled ? path.join(compositorDir, "ffprobe") : "ffprobe",
+    env,
+  };
+}
+
+function findChromium(fallbackPath) {
+  for (const candidate of [
+    process.env.CHROMIUM_PATH,
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+    fallbackPath,
+  ]) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return "chromium";
+}
+
+async function capturePage(chromiumPath, url, profile, size) {
+  const args = [
+    "--headless=new",
+    "--hide-scrollbars",
+    "--disable-gpu",
+    "--remote-debugging-port=0",
+    "--user-data-dir=" + profile,
+  ];
+  if (typeof process.getuid === "function" && process.getuid() === 0) args.push("--no-sandbox");
+  args.push("about:blank");
+
+  const browser = spawn(chromiumPath, args, {
+    stdio: "ignore",
+    env: { ...process.env, INSTABOX_HEADLESS: "1" },
+  });
+  let spawnError;
+  browser.on("error", (e) => (spawnError = e));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const timer = setTimeout(() => browser.kill("SIGKILL"), 60000);
+  let socket;
+  try {
+    let port = "";
+    for (let i = 0; i < 100 && !port; i++) {
+      await sleep(100);
+      if (spawnError) throw spawnError;
+      port = (await readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\\n")[0];
+    }
+    if (!port) throw new Error("Chromium did not start.");
+    const targets = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
+    const page = targets.find((t) => t.type === "page");
+    if (!page?.webSocketDebuggerUrl) throw new Error("Chromium page target not found.");
+    const ws = (socket = new WebSocket(page.webSocketDebuggerUrl));
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = reject;
+    });
+    const pending = new Map();
+    let id = 0;
+    ws.onmessage = (event) => {
+      const message = JSON.parse(String(event.data));
+      pending.get(message.id)?.(message);
+    };
+    ws.onclose = () => pending.forEach((done) => done({ error: { message: "Chromium closed during capture." } }));
+    const send = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        pending.set(++id, (m) => {
+          pending.delete(m.id);
+          m.error ? reject(new Error(m.error.message)) : resolve(m.result);
+        });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+
+    await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1.5, mobile: false });
+    await send("Page.navigate", { url: url.href });
+    for (let i = 0; i < 100; i++) {
+      await sleep(200);
+      if (await evaluate('location.hostname === "github.com" && document.readyState === "complete"')) break;
+    }
+    await sleep(2000);
+    if ((await evaluate("location.hostname")) !== "github.com") {
+      throw new Error(url.href + " did not stay on github.com.");
+    }
+
+    let y = 0;
+    const anchor = decodeURIComponent(url.hash.slice(1));
+    if (anchor) {
+      const anchorId = JSON.stringify(anchor);
+      y = await evaluate(
+        '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); return el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16) : -1; })()'
+      );
+      if (y < 0) throw new Error('No "#' + anchor + '" section found on ' + url.pathname + ".");
+    }
+    const shot = await send("Page.captureScreenshot", {
+      format: "png",
+      captureBeyondViewport: true,
+      clip: { x: 0, y, ...size, scale: 1 },
+    });
+    const data = Buffer.from(shot.data, "base64");
+    if (data.length < 20000) throw new Error("The capture of " + url.href + " looks blank, so it was not used.");
+    return data;
+  } finally {
+    clearTimeout(timer);
+    socket?.close();
+    browser.kill("SIGKILL");
+  }
+}
+
+function alignWords(pythonPath, jobs) {
+  return new Promise((resolve, reject) => {
+    const modelDir = path.join(RENDER_ROOT, "whisper-cache");
+    const child = spawn(pythonPath, [path.join(JOB_DIR, "align_words.py")], {
+      timeout: 300000,
+      env: { ...process.env, WHISPER_MODEL_DIR: modelDir },
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) {
+        try {
+          resolve(JSON.parse(out));
+        } catch (e) {
+          reject(new Error("Invalid alignment JSON: " + e.message));
+        }
+      } else {
+        reject(new Error("Caption timing failed: " + err.trim().split("\\n").pop()));
+      }
+    });
+    child.stdin.end(JSON.stringify(jobs));
+  });
+}
+
+const FONT_SOURCES = {
+  "Montserrat.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf",
+  "JetBrainsMono.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf",
+};
+
+async function fontUri(file) {
+  const dir = path.join(RENDER_ROOT, "fonts");
+  const target = path.join(dir, file);
+  let data = await readFile(target).catch(() => null);
+  if (!data) {
+    const response = await fetch(FONT_SOURCES[file], { signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new Error("Font download failed with HTTP " + response.status + ".");
+    data = Buffer.from(await response.arrayBuffer());
+    await mkdir(dir, { recursive: true });
+    await writeFile(target, data);
+  }
+  return "data:font/ttf;base64," + data.toString("base64");
+}
+
+function ensureWhisperVenv() {
+  const venvDir = path.join(RENDER_ROOT, "venv");
+  const venvPython = path.join(venvDir, "bin", "python");
+  let ready = false;
+  if (fs.existsSync(venvPython)) {
+    try {
+      execSync(JSON.stringify(venvPython) + ' -c "import faster_whisper"', { stdio: "ignore" });
+      ready = true;
+    } catch {
+      ready = false;
+    }
+  }
+  if (!ready) {
+    execSync("python3 -m venv " + JSON.stringify(venvDir), { stdio: "inherit" });
+    execSync(JSON.stringify(venvPython) + " -m pip install --no-cache-dir -q 'faster-whisper==1.2.1' 'av>=12,<16'", {
+      stdio: "inherit",
+    });
+  }
+  return venvPython;
+}
+
+const workDir = path.join(JOB_DIR, "work");
+try {
+  const input = JSON.parse(await readFile(path.join(JOB_DIR, "input.json"), "utf8"));
+  const vertical = input.format === "shorts";
+  await mkdir(workDir, { recursive: true });
+  await mkdir(RENDER_ROOT, { recursive: true });
+
+  // 1. Ensure Remotion packages + Chromium
+  const pkgPath = path.join(RENDER_ROOT, "package.json");
+  if (!fs.existsSync(pkgPath)) {
+    fs.writeFileSync(pkgPath, JSON.stringify({ name: "remotion-render-host", private: true, type: "module" }, null, 2));
+  }
+  if (!fs.existsSync(path.join(RENDER_ROOT, "node_modules", "@remotion", "renderer"))) {
+    writeStatus("preparing", 8);
+    execSync(
+      "npm install --no-audit --no-fund remotion@4.0.551 @remotion/bundler@4.0.551 @remotion/renderer@4.0.551 @remotion/transitions@4.0.551 react@19.2.0 react-dom@19.2.0",
+      { cwd: RENDER_ROOT, stdio: "inherit" }
+    );
+  }
+  const req = createRequire(pkgPath);
+  const { bundle } = req("@remotion/bundler");
+  const { ensureBrowser, selectComposition, renderMedia } = req("@remotion/renderer");
+  const browserStatus = await ensureBrowser();
+  const chromiumPath = findChromium(browserStatus?.path);
+  const media = await findMediaBins();
+
+  // 2. Ensure persistent faster-whisper venv
+  writeStatus("preparing", 12);
+  const pythonPath = ensureWhisperVenv();
+
+  // 3. Download & normalize scene voiceovers
+  writeStatus("preparing", 18);
+  const audio = [];
+  for (const [i, scene] of input.scenes.entries()) {
+    const raw = path.join(workDir, "raw-" + i);
+    const file = path.join(workDir, "voice-" + i + ".mp3");
+    await writeFile(raw, await fetchAudio(scene.voiceoverUrl));
+    await execFileAsync(
+      media.ffmpeg,
+      ["-y", "-loglevel", "error", "-protocol_whitelist", "file", "-i", raw, "-vn", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "44100", "-b:a", "128k", file],
+      { timeout: 60000, env: media.env }
+    );
+    const probe = await execFileAsync(
+      media.ffprobe,
+      ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file],
+      { timeout: 30000, env: media.env }
+    );
+    const seconds = Number(probe.stdout.trim());
+    if (!(seconds > 0.8 && seconds <= 60)) {
+      throw new Error("Scene " + (i + 1) + ": voiceover must be 0.8 to 60 seconds long.");
+    }
+    audio.push({ file, seconds, uri: "data:audio/mpeg;base64," + (await readFile(file)).toString("base64") });
+  }
+
+  // 4. Time word captions with faster-whisper
+  writeStatus("preparing", 24);
+  const words = await alignWords(
+    pythonPath,
+    input.scenes.map((s, i) => ({ audio: audio[i].file, script: s.script }))
+  );
+
+  // 5. Screenshot real github.com pages
+  writeStatus("preparing", 30);
+  const capturedOn = new Date().toISOString().slice(0, 10);
+  const scenes = [];
+  for (const [i, scene] of input.scenes.entries()) {
+    const url = new URL(scene.pageUrl);
+    if (url.protocol !== "https:" || url.hostname !== "github.com") {
+      throw new Error("pageUrl must be an https://github.com/ page.");
+    }
+    const status = await fetch(url, { signal: AbortSignal.timeout(20000) }).then((r) => r.status);
+    if (status !== 200) throw new Error(scene.pageUrl + " returned HTTP " + status + ", so it was not captured.");
+    const png = path.join(workDir, "shot-" + i + ".png");
+    const jpg = path.join(workDir, "shot-" + i + ".jpg");
+    await writeFile(
+      png,
+      await capturePage(chromiumPath, url, path.join(workDir, "profile-" + i), vertical ? { width: 860, height: 740 } : { width: 1300, height: 418 })
+    );
+    await execFileAsync(media.ffmpeg, ["-y", "-loglevel", "error", "-i", png, "-q:v", "3", jpg], { timeout: 30000, env: media.env });
+    scenes.push({
+      headline: scene.headline,
+      pageLabel: url.hostname + url.pathname,
+      capturedOn,
+      screenshot: "data:image/jpeg;base64," + (await readFile(jpg)).toString("base64"),
+      audio: audio[i].uri,
+      words: words[i],
+      durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
+    });
+  }
+
+  // 6. Write generated data.ts + __remotion_entry.tsx and render H.264 MP4
+  const fonts = { display: await fontUri("Montserrat.ttf"), mono: await fontUri("JetBrainsMono.ttf") };
+  const totalFrames = Math.max(1, scenes.reduce((sum, s) => sum + s.durationInFrames, 0));
+  const width = vertical ? 1080 : 1920;
+  const height = vertical ? 1920 : 1080;
+  await writeFile(
+    path.join(PROJECT_DIR, "src", "data.ts"),
+    "export const SERIES = " + JSON.stringify(input.series) + ";\\nexport const FONTS = " + JSON.stringify(fonts) + ";\\nexport const SCENES = " + JSON.stringify(scenes) + ";\\n"
+  );
+  await writeFile(
+    path.join(PROJECT_DIR, "__remotion_entry.tsx"),
+    \`import React from "react";
+import { Composition, registerRoot } from "remotion";
+import * as VideoModule from "./src/Video";
+const VideoComp = VideoModule.default || VideoModule.Video;
+const Root = () => (
+  <Composition id="Main" component={VideoComp} durationInFrames={\${totalFrames}} fps={\${FPS}} width={\${width}} height={\${height}} />
+);
+registerRoot(Root);
+\`
+  );
+
+  writeStatus("preparing", 34);
+  const serveUrl = await bundle({
+    entryPoint: path.join(PROJECT_DIR, "__remotion_entry.tsx"),
+    rootDir: RENDER_ROOT,
+  });
+  writeStatus("rendering", 35);
+  const composition = await selectComposition({ serveUrl, id: "Main", inputProps: {} });
+  let lastPct = 35;
+  await renderMedia({
+    composition,
+    serveUrl,
+    codec: "h264",
+    outputLocation: OUTPUT_PATH,
+    inputProps: {},
+    onProgress: ({ progress }) => {
+      const pct = Math.min(99, Math.max(35, Math.round(35 + progress * 64)));
+      if (pct !== lastPct) {
+        lastPct = pct;
+        writeStatus("rendering", pct);
+      }
+    },
+  });
+  writeStatus("completed", 100);
+} catch (err) {
+  writeStatus("failed", 0, err?.stack || err?.message || String(err));
+  process.exitCode = 1;
+} finally {
+  await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+}
+`;
+}
+
+export async function startInstaboxNarratedRender(
+  input: NarratedInput,
+  machineId?: string,
+): Promise<{ id: string; mode: "instabox"; status: "queued"; machineId: string }> {
+  for (const scene of input.scenes) {
+    const url = new URL(scene.pageUrl);
+    if (url.protocol !== "https:" || url.hostname !== "github.com") {
+      throw new Error("pageUrl must be an https://github.com/ page.");
+    }
+  }
+
+  const cfg = getInstaboxConfig(machineId);
+  const rawUuid = randomUUID();
+  const jobId = `instabox-${rawUuid}`;
+  const safeName = safeFileName(input.title);
+  const jobDir = `${cfg.renderRoot}/jobs/${rawUuid}`;
+  const projectDir = `${jobDir}/project`;
+
+  const wake = await ensureInstaboxAwake({ machineId: cfg.machineId, waitSeconds: 120 });
+  if (!wake.awake) {
+    throw new Error(wake.error || `Could not wake InstaBox machine "${cfg.machineId}".`);
+  }
+
+  const leaseId = `remotion-render-${rawUuid}`;
+  await acquireActivityLease(cfg.machineId, leaseId, 600);
+
+  try {
+    await uploadInstaboxFile(
+      cfg.machineId,
+      `${jobDir}/status.json`,
+      JSON.stringify({ id: jobId, mode: "instabox", status: "preparing", progress: 5, fileName: safeName }),
+    );
+    await uploadInstaboxFile(cfg.machineId, `${jobDir}/input.json`, JSON.stringify(input));
+    await uploadInstaboxFile(cfg.machineId, `${jobDir}/align_words.py`, DEV_SIGNAL_ALIGN_WORDS_PY);
+    await uploadInstaboxFile(cfg.machineId, `${projectDir}/src/Video.tsx`, DEV_SIGNAL_NARRATED_VIDEO_TSX);
+    await uploadInstaboxFile(
+      cfg.machineId,
+      `${projectDir}/src/devSignalTheme.ts`,
+      DEV_SIGNAL_SHARED_FILES["/src/devSignalTheme.ts"],
+    );
+    await uploadInstaboxFile(
+      cfg.machineId,
+      `${jobDir}/narrated-runner.mjs`,
+      buildNarratedRunnerScript({ renderRoot: cfg.renderRoot, jobDir, projectDir, jobId, fileName: safeName }),
+    );
+
+    const launchCmd = `mkdir -p ${shellQuote(cfg.renderRoot)} && { nohup node ${shellQuote(`${jobDir}/narrated-runner.mjs`)} > ${shellQuote(`${jobDir}/render.log`)} 2>&1 < /dev/null & echo $!; }`;
+    const execRes = await execInstabox(launchCmd, {
+      machineId: cfg.machineId,
+      timeoutSeconds: 30,
+      wakeWaitSeconds: 60,
+    });
+    if (execRes.exitCode !== 0) {
+      await releaseActivityLease(cfg.machineId, leaseId);
+      throw new Error(`Failed launching InstaBox narrated render: ${execRes.stderr || execRes.stdout}`);
+    }
+    return { id: jobId, mode: "instabox", status: "queued", machineId: wake.machineId };
+  } catch (err) {
+    await releaseActivityLease(cfg.machineId, leaseId);
+    throw err;
+  }
+}

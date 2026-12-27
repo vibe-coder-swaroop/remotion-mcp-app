@@ -63,11 +63,11 @@ export function getInstaboxConfig(machineOverride?: string): InstaboxConfig {
   return { apiKey, machineId, apiBaseUrl, renderRoot };
 }
 
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-function safeFileName(value?: string): string {
+export function safeFileName(value?: string): string {
   const base = (value || "remotion-video.mp4").split(/[\\/]/).pop() || "remotion-video.mp4";
   const safe = base.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^\.+/, "").slice(0, 100) || "remotion-video";
   return safe.toLowerCase().endsWith(".mp4") ? safe : `${safe}.mp4`;

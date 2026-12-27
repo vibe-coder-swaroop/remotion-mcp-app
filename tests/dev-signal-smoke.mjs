@@ -54,7 +54,18 @@ assert.equal(
   await readFile(resolve(repoRoot, "templates/dev-signal/DevSignalShortsDemo.tsx"), "utf8"),
   "Drift detected: DevSignalShortsDemo.tsx",
 );
-console.log("PASS template parity: skills/dev-signal-kit.ts matches templates/dev-signal/* byte-for-byte");
+const narratedAssetsMod = await importTypeScript("skills/dev-signal-narrated-assets.ts");
+assert.equal(
+  narratedAssetsMod.DEV_SIGNAL_NARRATED_VIDEO_TSX,
+  await readFile(resolve(repoRoot, "templates/dev-signal/NarratedVideo.tsx"), "utf8"),
+  "Drift detected: NarratedVideo.tsx",
+);
+assert.equal(
+  narratedAssetsMod.DEV_SIGNAL_ALIGN_WORDS_PY,
+  await readFile(resolve(repoRoot, "scripts/align_words.py"), "utf8"),
+  "Drift detected: scripts/align_words.py",
+);
+console.log("PASS template parity: skills/dev-signal-kit.ts and dev-signal-narrated-assets.ts match disk files byte-for-byte");
 
 // 3. Verify esbuild compiles both longform and shorts kits using virtual file map (matching utils.ts)
 for (const format of ["longform", "shorts"]) {

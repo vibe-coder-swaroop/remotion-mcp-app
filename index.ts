@@ -11,6 +11,7 @@ import {
   isInstaboxJobId,
   startInstaboxRender,
 } from "./instabox.js";
+import { startInstaboxNarratedRender } from "./instabox-narrated.js";
 import { observeMcpToolCall, posthog } from "./observability.js";
 import { RULE_INDEX } from "./rules/index.js";
 import { RULE_REACT_CODE } from "./rules/react-code.js";
@@ -245,6 +246,7 @@ export const initializeWorkspace = server.tool(
         instabox: instaboxStatus,
         remotionRender: {
           instabox: { configured: instaboxConfigured },
+          createDevSignalVideo: { mode: instaboxConfigured ? "instabox" : "local" },
           lambda: { configured: lambdaConfigured },
           local: { available: false, note: "Requires a host with Chromium + FFmpeg (not available inside Vercel Functions)." },
         },
@@ -380,10 +382,33 @@ export const getDevSignalKitTool = server.tool({
 
 export const createDevSignalVideo = server.tool({
   name: "create_dev_signal_video",
-  description: 'Required way to make a publishable Dev Signal video. Every scene needs a voiceover file, its exact script and a github.com page: the server screenshots the real page, times the captions to the audio and renders the MP4. Returns a render jobId for get_render_status.',
+  description: 'Required way to make a publishable Dev Signal video. Every scene needs a voiceover file, its exact script and a github.com page: the server (or configured auto-waking InstaBox VM) screenshots the real page, times the captions with faster-whisper, and renders the MP4. Returns a render jobId for get_render_status.',
   inputSchema: narratedVideoSchema,
 }, async (params: z.infer<typeof narratedVideoSchema>) => {
   try {
+    if (isInstaboxConfigured()) {
+      if (!params.render) {
+        return {
+          isError: true,
+          content: [{ type: "text" as const, text: "When running via InstaBox on Vercel, set render: true (dry-run validation without rendering requires a local ffmpeg/whisper host)." }],
+        };
+      }
+      const job = await startInstaboxNarratedRender(params);
+      return {
+        content: [{
+          type: "text" as const,
+          text: JSON.stringify({
+            jobId: job.id,
+            mode: job.mode,
+            machineId: job.machineId,
+            status: job.status,
+            scenes: params.scenes.length,
+            format: params.format,
+            next: "Call get_render_status with this jobId (auto-wakes if the VM sleeps; first run sets up faster-whisper base.en once on /data).",
+          }),
+        }],
+      };
+    }
     const project = await buildNarratedProject(params);
     const parsed = projectVideoSchema.parse(project);
     const summary = { seconds: Math.round((parsed.durationInFrames / parsed.fps) * 10) / 10, scenes: params.scenes.length, width: parsed.width, height: parsed.height };
