@@ -141,24 +141,27 @@ async function findMediaBins() {
 function findChromium(fallbackPath) {
   for (const candidate of [
     process.env.CHROMIUM_PATH,
+    fallbackPath,
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
     "/usr/bin/google-chrome",
-    fallbackPath,
   ]) {
     if (candidate && fs.existsSync(candidate)) return candidate;
   }
   return "chromium";
 }
 
-async function capturePage(chromiumPath, url, profile, size) {
+async function captureOnce(chromiumPath, url, profile, size, attempt) {
+  const isShell = path.basename(chromiumPath).includes("headless-shell");
+  const useSwiftShader = attempt % 2 === 1;
   const args = [
-    "--headless=new",
+    isShell ? "--headless" : "--headless=new",
     "--hide-scrollbars",
-    "--use-gl=angle",
-    "--use-angle=swiftshader-webgl",
-    "--enable-unsafe-swiftshader",
     "--disable-dev-shm-usage",
+    "--run-all-compositor-stages-before-draw",
+    ...(useSwiftShader
+      ? ["--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"]
+      : ["--disable-gpu"]),
     "--remote-debugging-port=0",
     "--user-data-dir=" + profile,
   ];
@@ -177,10 +180,10 @@ async function capturePage(chromiumPath, url, profile, size) {
   const timer = setTimeout(() => {
     browser.kill("SIGKILL");
     pending.forEach((done) => done({ error: { message: "Chromium capture timed out." } }));
-  }, 60000);
+  }, 18000);
   try {
     let port = "";
-    for (let i = 0; i < 100 && !port; i++) {
+    for (let i = 0; i < 80 && !port; i++) {
       await sleep(100);
       if (spawnError) throw spawnError;
       port = (await readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\\n")[0];
@@ -212,11 +215,11 @@ async function capturePage(chromiumPath, url, profile, size) {
 
     await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1.5, mobile: false });
     await send("Page.navigate", { url: url.origin + url.pathname });
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 60; i++) {
       await sleep(200);
       if (await evaluate('location.hostname === "github.com" && document.readyState === "complete"')) break;
     }
-    await sleep(1200);
+    await sleep(900);
     if ((await evaluate("location.hostname")) !== "github.com") {
       throw new Error(url.href + " did not stay on github.com.");
     }
@@ -228,9 +231,10 @@ async function capturePage(chromiumPath, url, profile, size) {
         '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()'
       );
       if (y < 0) throw new Error('No "#' + anchor + '" section found on ' + url.pathname + ".");
-      await sleep(400);
+      await sleep(350);
     }
-    const shot = await send("Page.captureScreenshot", { format: "png" });
+    await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+    const shot = await send("Page.captureScreenshot", { format: "png", fromSurface: true, optimizeForSpeed: true });
     const data = Buffer.from(shot.data, "base64");
     if (data.length < 20000) throw new Error("The capture of " + url.href + " looks blank, so it was not used.");
     return data;
@@ -239,6 +243,23 @@ async function capturePage(chromiumPath, url, profile, size) {
     socket?.close();
     browser.kill("SIGKILL");
   }
+}
+
+async function capturePage(chromiumPath, url, profileBase, size) {
+  let lastErr;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const profile = profileBase + "-try" + attempt;
+    try {
+      return await captureOnce(chromiumPath, url, profile, size, attempt);
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err?.message || "");
+      if (msg.includes('No "#') || msg.includes("did not stay on github.com")) throw err;
+    } finally {
+      await rm(profile, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+  throw lastErr || new Error("Chromium capture failed after 4 attempts.");
 }
 
 function alignWords(pythonPath, jobs) {
