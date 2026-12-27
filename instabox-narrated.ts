@@ -151,40 +151,38 @@ function findChromium(fallbackPath) {
   return "chromium";
 }
 
-async function captureOnce(chromiumPath, url, profile, size, attempt) {
+async function captureAllPages(chromiumPath, pageUrls, profile, size) {
   const isShell = path.basename(chromiumPath).includes("headless-shell");
-  const useSwiftShader = attempt % 2 === 1;
   const args = [
     isShell ? "--headless" : "--headless=new",
     "--hide-scrollbars",
+    "--disable-gpu",
     "--disable-dev-shm-usage",
-    "--run-all-compositor-stages-before-draw",
-    ...(useSwiftShader
-      ? ["--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"]
-      : ["--disable-gpu"]),
+    "--window-size=" + size.width + "," + size.height,
+    "--force-device-scale-factor=1.5",
+    "--disable-threaded-animation",
+    "--disable-threaded-scrolling",
+    "--disable-checker-imaging",
     "--remote-debugging-port=0",
     "--user-data-dir=" + profile,
   ];
   if (typeof process.getuid === "function" && process.getuid() === 0) args.push("--no-sandbox");
   args.push("about:blank");
 
-  const browser = spawn(chromiumPath, args, {
-    stdio: "ignore",
-    env: { ...process.env, INSTABOX_HEADLESS: "1" },
-  });
+  const browser = spawn(chromiumPath, args, { stdio: "ignore" });
   let spawnError;
   browser.on("error", (e) => (spawnError = e));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const pending = new Map();
   let socket;
-  const timer = setTimeout(() => {
+  const globalTimer = setTimeout(() => {
     browser.kill("SIGKILL");
-    pending.forEach((done) => done({ error: { message: "Chromium capture timed out." } }));
-  }, 18000);
+    pending.forEach((done) => done({ error: { message: "Chromium session timed out." } }));
+  }, 120000);
   try {
     let port = "";
     for (let i = 0; i < 80 && !port; i++) {
-      await sleep(100);
+      await sleep(80);
       if (spawnError) throw spawnError;
       port = (await readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\\n")[0];
     }
@@ -203,63 +201,69 @@ async function captureOnce(chromiumPath, url, profile, size, attempt) {
       pending.get(message.id)?.(message);
     };
     ws.onclose = () => pending.forEach((done) => done({ error: { message: "Chromium closed during capture." } }));
-    const send = (method, params = {}) =>
+    const send = (method, params = {}, ms = 15000) =>
       new Promise((resolve, reject) => {
-        pending.set(++id, (m) => {
-          pending.delete(m.id);
+        const myId = ++id;
+        const t = setTimeout(() => {
+          pending.delete(myId);
+          reject(new Error(method + " timed out after " + ms + "ms"));
+        }, ms);
+        pending.set(myId, (m) => {
+          clearTimeout(t);
+          pending.delete(myId);
           m.error ? reject(new Error(m.error.message)) : resolve(m.result);
         });
-        ws.send(JSON.stringify({ id, method, params }));
+        ws.send(JSON.stringify({ id: myId, method, params }));
       });
-    const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+    const evaluate = async (expression) =>
+      (await send("Runtime.evaluate", { expression, returnByValue: true }, 10000)).result.value;
 
-    await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1.5, mobile: false });
-    await send("Page.navigate", { url: url.origin + url.pathname });
-    for (let i = 0; i < 60; i++) {
-      await sleep(200);
-      if (await evaluate('location.hostname === "github.com" && document.readyState === "complete"')) break;
-    }
-    await sleep(900);
-    if ((await evaluate("location.hostname")) !== "github.com") {
-      throw new Error(url.href + " did not stay on github.com.");
-    }
+    await send("Page.enable");
+    const results = new Array(pageUrls.length);
+    const groups = new Map();
+    pageUrls.forEach((raw, idx) => {
+      const u = new URL(raw);
+      const base = u.origin + u.pathname;
+      if (!groups.has(base)) groups.set(base, []);
+      groups.get(base).push({ idx, url: u });
+    });
 
-    const anchor = decodeURIComponent(url.hash.slice(1));
-    if (anchor) {
-      const anchorId = JSON.stringify(anchor);
-      const y = await evaluate(
-        '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()'
-      );
-      if (y < 0) throw new Error('No "#' + anchor + '" section found on ' + url.pathname + ".");
-      await sleep(350);
+    for (const [base, items] of groups.entries()) {
+      await send("Page.navigate", { url: base }, 20000);
+      for (let i = 0; i < 60; i++) {
+        await sleep(150);
+        if (await evaluate('location.hostname === "github.com" && document.readyState === "complete"')) break;
+      }
+      await sleep(800);
+      if ((await evaluate("location.hostname")) !== "github.com") {
+        throw new Error(base + " did not stay on github.com.");
+      }
+      for (const { idx, url } of items) {
+        const anchor = decodeURIComponent(url.hash.slice(1));
+        if (anchor) {
+          const anchorId = JSON.stringify(anchor);
+          const y = await evaluate(
+            '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()'
+          );
+          if (y < 0) throw new Error('No "#' + anchor + '" section found on ' + url.pathname + ".");
+          await sleep(250);
+        } else {
+          await evaluate('window.scrollTo({ top: 0, behavior: "instant" })');
+          await sleep(150);
+        }
+        const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 88, fromSurface: true }, 15000);
+        const data = Buffer.from(shot.data, "base64");
+        if (data.length < 15000) throw new Error("The capture of " + url.href + " looks blank, so it was not used.");
+        results[idx] = "data:image/jpeg;base64," + data.toString("base64");
+      }
     }
-    await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-    const shot = await send("Page.captureScreenshot", { format: "png", fromSurface: true, optimizeForSpeed: true });
-    const data = Buffer.from(shot.data, "base64");
-    if (data.length < 20000) throw new Error("The capture of " + url.href + " looks blank, so it was not used.");
-    return data;
+    return results;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(globalTimer);
     socket?.close();
     browser.kill("SIGKILL");
+    await rm(profile, { recursive: true, force: true }).catch(() => undefined);
   }
-}
-
-async function capturePage(chromiumPath, url, profileBase, size) {
-  let lastErr;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const profile = profileBase + "-try" + attempt;
-    try {
-      return await captureOnce(chromiumPath, url, profile, size, attempt);
-    } catch (err) {
-      lastErr = err;
-      const msg = String(err?.message || "");
-      if (msg.includes('No "#') || msg.includes("did not stay on github.com")) throw err;
-    } finally {
-      await rm(profile, { recursive: true, force: true }).catch(() => undefined);
-    }
-  }
-  throw lastErr || new Error("Chromium capture failed after 4 attempts.");
 }
 
 function alignWords(pythonPath, jobs) {
@@ -390,34 +394,40 @@ try {
     input.scenes.map((s, i) => ({ audio: audio[i].file, script: s.script }))
   );
 
-  // 5. Screenshot real github.com pages
+  // 5. Screenshot real github.com pages in a single headless-shell session
   writeStatus("preparing", 30);
   const capturedOn = new Date().toISOString().slice(0, 10);
-  const scenes = [];
-  for (const [i, scene] of input.scenes.entries()) {
+  const checkedBases = new Set();
+  for (const scene of input.scenes) {
     const url = new URL(scene.pageUrl);
     if (url.protocol !== "https:" || url.hostname !== "github.com") {
       throw new Error("pageUrl must be an https://github.com/ page.");
     }
-    const status = await fetch(url, { signal: AbortSignal.timeout(20000) }).then((r) => r.status);
-    if (status !== 200) throw new Error(scene.pageUrl + " returned HTTP " + status + ", so it was not captured.");
-    const png = path.join(workDir, "shot-" + i + ".png");
-    const jpg = path.join(workDir, "shot-" + i + ".jpg");
-    await writeFile(
-      png,
-      await capturePage(chromiumPath, url, path.join(workDir, "profile-" + i), vertical ? { width: 860, height: 740 } : { width: 1300, height: 418 })
-    );
-    await execFileAsync(media.ffmpeg, ["-y", "-loglevel", "error", "-i", png, "-q:v", "3", jpg], { timeout: 30000, env: media.env });
-    scenes.push({
+    const base = url.origin + url.pathname;
+    if (!checkedBases.has(base)) {
+      const status = await fetch(base, { signal: AbortSignal.timeout(20000) }).then((r) => r.status);
+      if (status !== 200) throw new Error(scene.pageUrl + " returned HTTP " + status + ", so it was not captured.");
+      checkedBases.add(base);
+    }
+  }
+  const screenshots = await captureAllPages(
+    chromiumPath,
+    input.scenes.map((s) => s.pageUrl),
+    path.join(workDir, "chrome-profile"),
+    vertical ? { width: 860, height: 740 } : { width: 1300, height: 418 }
+  );
+  const scenes = input.scenes.map((scene, i) => {
+    const url = new URL(scene.pageUrl);
+    return {
       headline: scene.headline,
       pageLabel: url.hostname + url.pathname,
       capturedOn,
-      screenshot: "data:image/jpeg;base64," + (await readFile(jpg)).toString("base64"),
+      screenshot: screenshots[i],
       audio: audio[i].uri,
       words: words[i],
       durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
-    });
-  }
+    };
+  });
 
   // 6. Write generated data.ts + __remotion_entry.tsx and render H.264 MP4
   const fonts = { display: await fontUri("Montserrat.ttf"), mono: await fontUri("JetBrainsMono.ttf") };
