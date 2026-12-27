@@ -155,7 +155,10 @@ async function capturePage(chromiumPath, url, profile, size) {
   const args = [
     "--headless=new",
     "--hide-scrollbars",
-    "--disable-gpu",
+    "--use-gl=angle",
+    "--use-angle=swiftshader-webgl",
+    "--enable-unsafe-swiftshader",
+    "--disable-dev-shm-usage",
     "--remote-debugging-port=0",
     "--user-data-dir=" + profile,
   ];
@@ -169,8 +172,12 @@ async function capturePage(chromiumPath, url, profile, size) {
   let spawnError;
   browser.on("error", (e) => (spawnError = e));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const timer = setTimeout(() => browser.kill("SIGKILL"), 60000);
+  const pending = new Map();
   let socket;
+  const timer = setTimeout(() => {
+    browser.kill("SIGKILL");
+    pending.forEach((done) => done({ error: { message: "Chromium capture timed out." } }));
+  }, 60000);
   try {
     let port = "";
     for (let i = 0; i < 100 && !port; i++) {
@@ -187,7 +194,6 @@ async function capturePage(chromiumPath, url, profile, size) {
       ws.onopen = resolve;
       ws.onerror = reject;
     });
-    const pending = new Map();
     let id = 0;
     ws.onmessage = (event) => {
       const message = JSON.parse(String(event.data));
@@ -205,30 +211,26 @@ async function capturePage(chromiumPath, url, profile, size) {
     const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
 
     await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1.5, mobile: false });
-    await send("Page.navigate", { url: url.href });
+    await send("Page.navigate", { url: url.origin + url.pathname });
     for (let i = 0; i < 100; i++) {
       await sleep(200);
       if (await evaluate('location.hostname === "github.com" && document.readyState === "complete"')) break;
     }
-    await sleep(2000);
+    await sleep(1200);
     if ((await evaluate("location.hostname")) !== "github.com") {
       throw new Error(url.href + " did not stay on github.com.");
     }
 
-    let y = 0;
     const anchor = decodeURIComponent(url.hash.slice(1));
     if (anchor) {
       const anchorId = JSON.stringify(anchor);
-      y = await evaluate(
-        '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); return el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16) : -1; })()'
+      const y = await evaluate(
+        '(() => { const el = document.getElementById(' + anchorId + ') || document.getElementById("user-content-" + ' + anchorId + ') || (' + anchorId + ' === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()'
       );
       if (y < 0) throw new Error('No "#' + anchor + '" section found on ' + url.pathname + ".");
+      await sleep(400);
     }
-    const shot = await send("Page.captureScreenshot", {
-      format: "png",
-      captureBeyondViewport: true,
-      clip: { x: 0, y, ...size, scale: 1 },
-    });
+    const shot = await send("Page.captureScreenshot", { format: "png" });
     const data = Buffer.from(shot.data, "base64");
     if (data.length < 20000) throw new Error("The capture of " + url.href + " looks blank, so it was not used.");
     return data;

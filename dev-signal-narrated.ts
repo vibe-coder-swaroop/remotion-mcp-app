@@ -74,12 +74,30 @@ async function screenshot(pageUrl: string, dir: string, name: string, vertical: 
 // Chromium's --screenshot flag paints a blank image for #anchor URLs, so drive the page over DevTools
 // and clip to the anchored element instead.
 async function capture(url: URL, profile: string, size: { width: number; height: number }): Promise<Buffer> {
-  const browser = spawn(process.env.CHROMIUM_PATH ?? "chromium", ["--headless=new", "--hide-scrollbars", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore", env: { ...process.env, INSTABOX_HEADLESS: "1" } });
+  const browser = spawn(
+    process.env.CHROMIUM_PATH ?? "chromium",
+    [
+      "--headless=new",
+      "--hide-scrollbars",
+      "--use-gl=angle",
+      "--use-angle=swiftshader-webgl",
+      "--enable-unsafe-swiftshader",
+      "--disable-dev-shm-usage",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      "about:blank",
+    ],
+    { stdio: "ignore", env: { ...process.env, INSTABOX_HEADLESS: "1" } },
+  );
   let spawnError: Error | undefined;
   browser.on("error", (e) => (spawnError = e));
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const timer = setTimeout(() => browser.kill("SIGKILL"), 60000);
+  const pending = new Map<number, (message: any) => void>();
   let socket: WebSocket | undefined;
+  const timer = setTimeout(() => {
+    browser.kill("SIGKILL");
+    pending.forEach((done) => done({ error: { message: "Chromium capture timed out." } }));
+  }, 60000);
   try {
     let port = "";
     for (let i = 0; i < 100 && !port; i++) {
@@ -91,7 +109,6 @@ async function capture(url: URL, profile: string, size: { width: number; height:
     const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
     const ws = (socket = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl));
     await new Promise((resolve, reject) => ((ws.onopen = resolve), (ws.onerror = reject)));
-    const pending = new Map<number, (message: any) => void>();
     let id = 0;
     ws.onmessage = (event) => {
       const message = JSON.parse(String(event.data));
@@ -106,22 +123,22 @@ async function capture(url: URL, profile: string, size: { width: number; height:
     const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
 
     await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1.5, mobile: false });
-    await send("Page.navigate", { url: url.href });
+    await send("Page.navigate", { url: `${url.origin}${url.pathname}` });
     for (let i = 0; i < 100; i++) {
       await sleep(200);
       if (await evaluate(`location.hostname === "github.com" && document.readyState === "complete"`)) break;
     }
-    await sleep(2000);
+    await sleep(1200);
     if ((await evaluate("location.hostname")) !== "github.com") throw new Error(`${url.href} did not stay on github.com.`);
 
-    let y = 0;
     const anchor = decodeURIComponent(url.hash.slice(1));
     if (anchor) {
       const id = JSON.stringify(anchor);
-      y = await evaluate(`(() => { const el = document.getElementById(${id}) || document.getElementById("user-content-" + ${id}) || (${id} === "readme" ? document.querySelector("article.markdown-body") : null); return el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16) : -1; })()`);
+      const y = await evaluate(`(() => { const el = document.getElementById(${id}) || document.getElementById("user-content-" + ${id}) || (${id} === "readme" ? document.querySelector("article.markdown-body") : null); if (!el) return -1; const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 16); window.scrollTo({ top, behavior: "instant" }); return Math.round(top); })()`);
       if (y < 0) throw new Error(`No "#${anchor}" section found on ${url.pathname}.`);
+      await sleep(400);
     }
-    const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y, ...size, scale: 1 } });
+    const shot = await send("Page.captureScreenshot", { format: "png" });
     const data = Buffer.from(shot.data, "base64");
     if (data.length < 20000) throw new Error(`The capture of ${url.href} looks blank, so it was not used.`);
     return data;
