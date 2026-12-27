@@ -28,12 +28,16 @@ const Scene: React.FC<{ scene: (typeof SCENES)[number]; index: number }> = ({ sc
   const captionTop = vertical ? 1310 : 930;
   const t = frame / fps;
   const groups: (typeof scene.words)[] = [];
-  for (let i = 0; i < scene.words.length; i += 3) groups.push(scene.words.slice(i, i + 3));
+  // Three words per caption; when four are left, split them 2 + 2 so no word is stranded alone.
+  for (let i = 0; i < scene.words.length; ) {
+    const size = scene.words.length - i === 4 ? 2 : 3;
+    groups.push(scene.words.slice(i, (i += size)));
+  }
   const group = [...groups].reverse().find((g) => t >= g[0].start) ?? groups[0];
   const active = [...group].reverse().find((w) => t >= w.start) ?? group[0];
   const progress = (index + frame / durationInFrames) / SCENES.length;
   const enter = interpolate(frame, [0, 8], [0, 1], { extrapolateRight: "clamp" });
-  const zoom = interpolate(frame, [0, durationInFrames], [1, 1.08]);
+  const zoom = interpolate(frame, [0, durationInFrames], [1, 1.03]);
   return (
     <AbsoluteFill style={{ backgroundColor: C.abyss, backgroundImage: "radial-gradient(rgba(56,189,248,0.14) 2px, transparent 2px)", backgroundSize: "48px 48px" }}>
       <Audio src={scene.audio} />
