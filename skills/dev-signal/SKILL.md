@@ -50,3 +50,9 @@ Make it with `create_dev_signal_video`, which enforces all three:
 
 ## Licensing
 The `templates/dev-signal/` components and `skills/dev-signal-kit.ts` templates are original Remotion code authored for this repository (no CC BY-NC upstream assets bundled). Keep third-party fonts, screenshots, and media properly licensed.
+
+## Fact proof
+
+Fact proof: give each factual scene a proof {quote, stat?, label?}. quote must be copied exactly from the pageUrl page (the render fails otherwise); it is zoomed, highlighted and stamped ON PAGE. stat must appear inside the quote.
+
+Each scene with a proof opens on a full-card moment before the screenshot: `crossed` words struck out, a typed terminal for install commands, or a large `stat`. Give most scenes one of the three.

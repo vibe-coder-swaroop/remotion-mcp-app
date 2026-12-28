@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { NarratedInput } from "./dev-signal-narrated.js";
+import { FIND_QUOTE_JS, type NarratedInput } from "./dev-signal-narrated.js";
 import {
   acquireActivityLease,
   ensureInstaboxAwake,
@@ -41,6 +41,7 @@ const FILE_NAME = ${JSON.stringify(cfg.fileName)};
 const STATUS_PATH = path.join(JOB_DIR, "status.json");
 const OUTPUT_PATH = path.join(JOB_DIR, "output.mp4");
 const FPS = 30;
+const FIND_QUOTE_JS = ${JSON.stringify(FIND_QUOTE_JS)};
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 
 function writeStatus(status, progress, error) {
@@ -163,7 +164,7 @@ function findTaskset() {
   return null;
 }
 
-async function captureAllPages(chromiumPath, pageUrls, profile, size) {
+async function captureAllPages(chromiumPath, pageUrls, quotes, profile, size) {
   const results = new Array(pageUrls.length).fill(null);
   const tasksetPath = findTaskset();
   // Cross-vCPU TSC skew on microVMs triggers Chromium TimeTicks CHECK crashes; pinning to CPU 0 avoids it even with JS on.
@@ -174,9 +175,9 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
   while (results.some((r) => !r)) {
     const done = results.filter(Boolean).length;
     try {
-      await captureSession(chromiumPath, tasksetPath, disableJs, pageUrls, results, profile + "-" + session++, size);
+      await captureSession(chromiumPath, tasksetPath, disableJs, pageUrls, quotes, results, profile + "-" + session++, size);
     } catch (err) {
-      if (/section found|did not stay|returned HTTP/.test(err.message)) throw err;
+      if (/section found|did not stay|returned HTTP|Quote not found/.test(err.message)) throw err;
       disableJs = true;
       if (results.filter(Boolean).length === done && ++failures >= 5) {
         throw new Error("Page capture failed 5 times. Last error: " + err.message);
@@ -186,7 +187,7 @@ async function captureAllPages(chromiumPath, pageUrls, profile, size) {
   return results;
 }
 
-async function captureSession(chromiumPath, tasksetPath, disableJs, pageUrls, results, profile, size) {
+async function captureSession(chromiumPath, tasksetPath, disableJs, pageUrls, quotes, results, profile, size) {
   const isShell = path.basename(chromiumPath).includes("headless-shell");
   const args = [
     isShell ? "--headless" : "--headless=new",
@@ -269,6 +270,7 @@ async function captureSession(chromiumPath, tasksetPath, disableJs, pageUrls, re
 
     await send("Inspector.enable");
     await send("Page.enable");
+    await send("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: 1.5, mobile: false });
     if (disableJs) {
       await send("Emulation.setScriptExecutionDisabled", { value: true });
     }
@@ -305,10 +307,16 @@ async function captureSession(chromiumPath, tasksetPath, disableJs, pageUrls, re
           await evaluate('window.scrollTo({ top: 0, behavior: "instant" })');
           await sleep(200);
         }
+        let box;
+        if (quotes[idx]) {
+          box = await evaluate("(" + FIND_QUOTE_JS + ")(" + JSON.stringify(quotes[idx]) + ")");
+          if (!box) throw new Error('Quote not found on ' + url.pathname + ': "' + quotes[idx] + '"');
+          await sleep(300);
+        }
         const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 88, fromSurface: true }, 25000);
         const data = Buffer.from(shot.data, "base64");
         if (data.length < 15000) throw new Error("The capture of " + url.href + " looks blank, so it was not used.");
-        results[idx] = "data:image/jpeg;base64," + data.toString("base64");
+        results[idx] = { image: "data:image/jpeg;base64," + data.toString("base64"), box };
       }
     }
   } finally {
@@ -487,8 +495,9 @@ try {
   const screenshots = await captureAllPages(
     chromiumPath,
     input.scenes.map((s) => s.pageUrl),
+    input.scenes.map((s) => s.proof?.quote),
     path.join(workDir, "chrome-profile"),
-    vertical ? { width: 760, height: 654 } : { width: 1300, height: 418 }
+    vertical ? { width: 760, height: 619 } : { width: 1300, height: 418 }
   );
   const scenes = input.scenes.map((scene, i) => {
     const url = new URL(scene.pageUrl);
@@ -496,7 +505,8 @@ try {
       headline: scene.headline,
       pageLabel: url.hostname + url.pathname,
       capturedOn,
-      screenshot: screenshots[i],
+      screenshot: screenshots[i].image,
+      proof: scene.proof && screenshots[i].box ? { ...scene.proof, box: screenshots[i].box } : undefined,
       audio: audio[i].uri,
       words: words[i],
       durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
