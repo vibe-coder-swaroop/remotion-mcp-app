@@ -500,6 +500,7 @@ try {
       audio: audio[i].uri,
       words: words[i],
       durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
+      ...(scene.visual ? { visual: scene.visual } : {}),
     };
   });
 
@@ -596,6 +597,11 @@ export async function startInstaboxNarratedRender(
       cfg.machineId,
       `${projectDir}/src/devSignalTheme.ts`,
       DEV_SIGNAL_SHARED_FILES["/src/devSignalTheme.ts"],
+    );
+    await uploadInstaboxFile(
+      cfg.machineId,
+      `${projectDir}/src/components.tsx`,
+      DEV_SIGNAL_SHARED_FILES["/src/components.tsx"],
     );
     await uploadInstaboxFile(
       cfg.machineId,

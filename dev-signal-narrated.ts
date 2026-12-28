@@ -12,6 +12,89 @@ const run = promisify(execFile);
 const FPS = 30;
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 
+export const sceneLayoutSchema = z.enum([
+  "chapter-slam",
+  "proof-spotlight",
+  "architecture-flow",
+  "benchmark-flip",
+  "roadmap-agenda",
+  "cta-outro",
+  "hook-stat",
+  "light-cards",
+  "flow",
+  "vs-split",
+  "checklist",
+  "screenshot",
+]);
+
+const pillarSchema = z.enum(["BUILD", "EXPLORE", "AUTOMATE", "LEARN"]);
+const toneSchema = z.enum(["blue", "amber", "coral", "mint", "slate"]);
+
+export const sceneVisualSchema = z.object({
+  layout: sceneLayoutSchema.optional(),
+  kicker: z.string().max(40).optional(),
+  pillar: pillarSchema.optional(),
+  eyebrow: z.string().max(48).optional(),
+  lineOne: z.string().max(36).optional(),
+  lineTwo: z.string().max(36).optional(),
+  statValue: z.string().max(24).optional(),
+  statLabel: z.string().max(48).optional(),
+  accent: z.enum(["blue", "amber", "coral", "mint"]).optional(),
+  mood: z.enum(["happy", "shock", "code", "question"]).optional(),
+  badge: z.string().max(32).optional(),
+  windowTag: z.string().max(24).optional(),
+  highlightLabel: z.string().max(44).optional(),
+  highlightText: z.string().max(220).optional(),
+  tags: z.array(z.string().max(32)).min(1).max(4).optional(),
+  captionPrefix: z.string().max(36).optional(),
+  captionHighlight: z.string().max(36).optional(),
+  captionSuffix: z.string().max(44).optional(),
+  activeIndex: z.number().int().min(0).max(3).optional(),
+  dangerIndex: z.number().int().min(0).max(3).optional(),
+  cards: z.array(z.object({
+    tag: z.string().max(18).optional(),
+    title: z.string().max(44),
+    subtitle: z.string().max(68).optional(),
+    tone: toneSchema.optional(),
+    pillar: pillarSchema.optional(),
+  })).min(2).max(4).optional(),
+  vsLeft: z.object({
+    label: z.string().max(20),
+    title: z.string().max(32),
+    detail: z.string().max(56),
+  }).optional(),
+  vsRight: z.object({
+    label: z.string().max(20),
+    title: z.string().max(32),
+    detail: z.string().max(56),
+  }).optional(),
+  compareTop: z.object({
+    label: z.string().max(36),
+    valueLabel: z.string().max(24).optional(),
+    detail: z.string().max(68).optional(),
+    ratio: z.number().min(0.06).max(1).optional(),
+    tone: toneSchema.optional(),
+  }).optional(),
+  compareBottom: z.object({
+    label: z.string().max(36),
+    valueLabel: z.string().max(24).optional(),
+    detail: z.string().max(68).optional(),
+    ratio: z.number().min(0.06).max(1).optional(),
+    tone: toneSchema.optional(),
+  }).optional(),
+  resultBadge: z.string().max(20).optional(),
+  resultLabel: z.string().max(28).optional(),
+  note: z.string().max(72).optional(),
+  steps: z.array(z.string().max(48)).min(2).max(4).optional(),
+  checklist: z.array(z.string().max(52)).min(2).max(4).optional(),
+  hideProof: z.boolean().optional(),
+  showEndCta: z.boolean().optional(),
+  ctaHeadlineTop: z.string().max(24).optional(),
+  ctaHeadlineAccent: z.string().max(24).optional(),
+  ctaHeadlineBottom: z.string().max(28).optional(),
+  ctaText: z.string().max(32).optional(),
+}).optional();
+
 export const narratedVideoSchema = z.object({
   format: z.enum(["shorts", "longform"]).optional().default("shorts"),
   title: z.string().min(1).max(100),
@@ -21,6 +104,7 @@ export const narratedVideoSchema = z.object({
     script: z.string().min(10).max(400).describe("Exact words spoken in this scene's voiceover"),
     voiceoverUrl: z.string().max(7_000_000).describe("https URL or data:audio/... URI of this scene's voiceover"),
     pageUrl: z.string().url().max(300).describe("https://github.com/... page the server screenshots for this scene"),
+    visual: sceneVisualSchema.describe("Optional Signal Stage layout (chapter-slam, proof-spotlight, architecture-flow, benchmark-flip, roadmap-agenda, cta-outro, or legacy hook-stat, light-cards, flow, vs-split, checklist, screenshot)"),
   })).min(1).max(8),
   render: z.boolean().optional().default(true).describe("Start an MP4 render straight away"),
 });
@@ -265,6 +349,7 @@ export async function buildNarratedProject(input: NarratedInput) {
         audio: audio[i].uri,
         words: words[i],
         durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
+        ...(scene.visual ? { visual: scene.visual } : {}),
       });
     }
     const template = (name: string) => readFile(path.join(process.cwd(), "templates/dev-signal", name), "utf8");
@@ -280,6 +365,7 @@ export async function buildNarratedProject(input: NarratedInput) {
       files: {
         "/src/Video.tsx": await template("NarratedVideo.tsx"),
         "/src/devSignalTheme.ts": await template("devSignalTheme.ts"),
+        "/src/components.tsx": await template("components.tsx"),
         "/src/data.ts": `export const SERIES = ${JSON.stringify(input.series)};\nexport const FONTS = ${JSON.stringify(fonts)};\nexport const SCENES = ${JSON.stringify(scenes)};\n`,
       },
       defaultProps: {},
