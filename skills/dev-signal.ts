@@ -29,4 +29,23 @@ Make it with \`create_dev_signal_video\`, which enforces all three:
 - **Deterministic Motion Only:** Every animation is driven by \`useCurrentFrame()\`, \`useVideoConfig()\`, \`interpolate()\`, and \`spring()\` with zero CSS transitions/animations so MCP Player and Remotion MP4 renders stay frame-accurate.
 
 ## Paired Engines & Styles
-Combine with \`video-shotcraft-motion\`, \`librosa-beat-sync\`, \`pixelfx-pixel-art\`, \`manim-math\`, \`react-three-rapier-physics\`, and inspiration from Lemo-Opuscar guides (\`dark-keynote\`, \`living-screencast\`, \`caption-news\`, \`swiss-motion\`, \`dark-documentary\`, \`visual-investigation\`, \`circuit-board\`, \`oscilloscope-math\`, \`ascii-crt\`, \`security-xray\`, \`glass-product\`, \`blueprint\`, \`teardown\`). Keep original Dev Signal components separate from CC BY-NC 4.0 upstream guide text.`;
+Combine with \`video-shotcraft-motion\`, \`librosa-beat-sync\`, \`pixelfx-pixel-art\`, \`manim-math\`, \`react-three-rapier-physics\`, and inspiration from Lemo-Opuscar guides (\`dark-keynote\`, \`living-screencast\`, \`caption-news\`, \`swiss-motion\`, \`dark-documentary\`, \`visual-investigation\`, \`circuit-board\`, \`oscilloscope-math\`, \`ascii-crt\`, \`security-xray\`, \`glass-product\`, \`blueprint\`, \`teardown\`). Keep original Dev Signal components separate from CC BY-NC 4.0 upstream guide text.
+
+## Locked Brand Voice (Gemini TTS — One Fixed Model)
+- Single source of truth: \`skills/dev-signal/voice-profile.json\` + \`scripts/dev-signal-tts.mjs\` (\`allowFallbackModels: false\`).
+- **Model:** \`gemini-3.8-flash-lite-tts\` (\`GEMINI_API_KEY_1\`) · **Voice:** \`Puck\` · **Language:** \`en-US\`.
+- **Style:** \`part.speechMetadata.style = "crisp, confident tech analyst, slightly brisk"\` (never inside \`part.text\`; omit \`temperature\`/\`topP\`/\`topK\`/\`candidateCount\`/\`systemInstruction\`; angle-bracket tags like \`<short pause>\`).
+- **Mastering:** \`ffmpeg\` \`atempo=1.08\` (\`1.00–1.18\`), \`highpass=f=85\`, \`loudnorm=I=-14:TP=-1.5:LRA=7\`, \`48 kHz\` mono MP3 \`96k\`.
+
+## Next 10 Shorts Experiment Rules
+1. Duration: **35–55 seconds**.
+2. Put the **surprising result in the first 2 seconds**.
+3. Show **real benchmarks, terminal output, or code**.
+4. Explain **one technical concept per video**.
+5. End with a **question that encourages technical discussion**.
+- Titles: **0–1 hashtag max**. Descriptions: avoid \`<\` / \`>\` characters and off-topic keywords.
+
+## Active Topic Queue
+- **I Tested 3 Rust Container Runtimes — Here's What Happened** (sequel to Kiri)
+- **How Much GPU Memory Does an LLM Really Need?** (weights + KV cache + quantization)
+`;

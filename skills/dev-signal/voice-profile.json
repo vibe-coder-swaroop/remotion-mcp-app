@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "brand": "Dev Signal (@DevSignal_yt)",
+  "version": "1.0.0",
+  "updatedAt": "2026-12-29",
+  "provider": "gemini",
+  "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+  "apiKeyEnv": "GEMINI_API_KEY_1",
+  "lockedModel": "gemini-3.8-flash-lite-tts",
+  "allowFallbackModels": false,
+  "rationale": "GA single-speaker production TTS model. Consistent voice across scenes, no 10-RPD cap like gemini-3.8-flash-tts (which doubles in price Jan 2027), avoids deprecated gemini-3.1-flash-tts-preview (shuts down Jan 30, 2027).",
+  "request": {
+    "generationConfig": {
+      "responseModalities": ["AUDIO"],
+      "speechConfig": {
+        "languageCode": "en-US",
+        "voiceConfig": {
+          "prebuiltVoiceConfig": {
+            "voiceName": "Puck"
+          }
+        }
+      }
+    },
+    "speechMetadata": {
+      "style": "crisp, confident tech analyst, slightly brisk"
+    },
+    "unsupportedParamsDoNotSend": [
+      "temperature",
+      "topP",
+      "topK",
+      "candidateCount",
+      "systemInstruction"
+    ],
+    "inlinePauseTags": ["<short pause>", "<long pause>"],
+    "transcriptNote": "Gemini 3.8 TTS reads part.text verbatim. Keep all style direction strictly in part.speechMetadata.style, never inside text."
+  },
+  "postProcessing": {
+    "targetFormat": "mp3",
+    "sampleRate": 48000,
+    "channels": 1,
+    "bitrate": "96k",
+    "defaultAtempo": 1.08,
+    "atempoBounds": [1.0, 1.18],
+    "highpassHz": 85,
+    "loudnorm": {
+      "integratedLufs": -14,
+      "truePeakDb": -1.5,
+      "lra": 7
+    },
+    "ffmpegFilterChain": "atempo={atempo},highpass=f=85,loudnorm=I=-14:TP=-1.5:LRA=7"
+  },
+  "customVoiceUpgradeNote": "If creating a bespoke Voice Design persona later, replace voiceConfig.prebuiltVoiceConfig with { voice: 'voice_<id>' } while keeping lockedModel, languageCode, speechMetadata.style, and ffmpeg mastering unchanged."
+}

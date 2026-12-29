@@ -48,5 +48,23 @@ Make it with `create_dev_signal_video`, which enforces all three:
 - **Core engines:** `video-shotcraft-motion` (shots), `librosa-beat-sync` (beat cuts via `round(sec * fps)`), `pixelfx-pixel-art` (crisp pixel bursts), `manim-math` (latency/cost math), `react-three-rapier-physics` (3D bloat-vs-lean comparisons).
 - **Lemo-Opuscar creative inspiration (`CC BY-NC 4.0`):** `dark-keynote`, `living-screencast`, `caption-news`, `swiss-motion`, `dark-documentary`, `visual-investigation`, `circuit-board`, `oscilloscope-math`, `ascii-crt`, `security-xray`, `glass-product`, `blueprint`, `teardown`.
 
+## Locked Brand Voice (Gemini TTS — One Fixed Model)
+- Read `skills/dev-signal/voice-profile.json` (or run `scripts/dev-signal-tts.mjs`) for every voiceover — **no fallback model switching** (`allowFallbackModels: false`).
+- **Model:** `gemini-3.8-flash-lite-tts` (`GEMINI_API_KEY_1`) · **Voice:** `Puck` · **Language:** `en-US`
+- **Style:** `part.speechMetadata.style = "crisp, confident tech analyst, slightly brisk"` (never put stage directions in `part.text`; omit `temperature`/`topP`/`topK`/`candidateCount`/`systemInstruction`; use `<short pause>` / `<long pause>` if needed).
+- **Mastering:** `ffmpeg` `atempo=1.08` (`1.00–1.18`), `highpass=f=85`, `loudnorm=I=-14:TP=-1.5:LRA=7`, `48 kHz` mono MP3 `96k`.
+
+## Next 10 Shorts Experiment Rules
+1. Keep videos **35–55 seconds**.
+2. Put the **surprising result in the first 2 seconds**.
+3. Show **real benchmarks, terminal output, or code**.
+4. Explain **one technical concept per video**.
+5. End with a **technical discussion question** for comments.
+- Keep titles clean (**0–1 hashtag**) and avoid `<` / `>` in descriptions.
+
+## Active Topic Queue
+- **I Tested 3 Rust Container Runtimes — Here's What Happened** (sequel to `Kiri` `9zCDR7Hw2a4`)
+- **How Much GPU Memory Does an LLM Really Need?** (weights + KV cache + quantization math)
+
 ## Licensing
 The `templates/dev-signal/` components and `skills/dev-signal-kit.ts` templates are original Remotion code authored for this repository (no CC BY-NC upstream assets bundled). Keep third-party fonts, screenshots, and media properly licensed.

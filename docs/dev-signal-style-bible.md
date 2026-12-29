@@ -66,3 +66,42 @@ Use these original, zero-CSS-animation Remotion components directly or fetch the
 ## 6. Licensing Guardrail
 
 The reusable `templates/dev-signal/` components and `skills/dev-signal-kit.ts` sources are original Remotion code authored for this repository (safe for monetized YouTube). Bundled `third_party/lemo-opuscar/styles/*/STYLE.md` guides remain **CC BY-NC 4.0** — use them strictly as conceptual references and keep your rendered brand components original.
+
+## 7. Locked Brand Voice (Single Gemini TTS Model)
+
+Source of truth: [`skills/dev-signal/voice-profile.json`](../skills/dev-signal/voice-profile.json) · helper: [`scripts/dev-signal-tts.mjs`](../scripts/dev-signal-tts.mjs).
+
+**Never mix TTS models or voices across scenes or uploads** (`allowFallbackModels: false`) — if the locked model hits a transient 429, wait and retry the same model so `@DevSignal_yt` keeps one recognizable brand voice.
+
+| Setting | Locked Value | Notes |
+|---|---|---|
+| API key env | `GEMINI_API_KEY_1` | Never print or hardcode |
+| Model | `gemini-3.8-flash-lite-tts` | GA, production-friendly, avoids 10-RPD `gemini-3.8-flash-tts` cap and `gemini-3.1-flash-tts-preview` shutdown (Jan 30, 2027) |
+| Voice | `Puck` (`prebuiltVoiceConfig.voiceName`) | Swap only when upgrading to a permanent Voice Design `voice_<id>` |
+| Language | `en-US` (`speechConfig.languageCode`) | Explicit BCP-47 tag |
+| Style metadata | `"crisp, confident tech analyst, slightly brisk"` | Sent in `part.speechMetadata.style` — NEVER inside `part.text` (3.8 reads `text` verbatim) |
+| Pause tags | `<short pause>`, `<long pause>` | Angle brackets only (not `[pause]`) |
+| Omitted params | `temperature`, `topP`, `topK`, `candidateCount`, `systemInstruction` | Unsupported on Gemini 3.8 TTS |
+| Mastering (`ffmpeg`) | `atempo=1.08` (`1.00–1.18`), `highpass=f=85`, `loudnorm=I=-14:TP=-1.5:LRA=7`, `48 kHz` mono MP3 `96k` | Consistent mobile + desktop loudness |
+
+## 8. Next 10 Shorts Experiment Rules (Retention & Engagement)
+
+Every one of the next **10** `@DevSignal_yt` Shorts must satisfy all 5 rules (engineered from Dec 2026 Analytics showing the `5–10s` cliff on `9zCDR7Hw2a4` and strong late-retention / desktop developer share):
+
+1. **Duration:** `35–55 seconds` tight cut (zero filler intro).
+2. **First 2 seconds:** Put the **surprising result / contradiction** immediately in the opening visual + spoken line.
+3. **Real proof:** Show **real benchmarks, terminal output, or actual code** — never hype-only screenshots.
+4. **One concept:** Explain **one technical concept** per video.
+5. **Discussion CTA:** End with a **specific question that encourages technical discussion** in the comments (alongside `@DevSignal_yt`).
+
+Also keep publishing metadata clean: **0–1 hashtag in titles**, no `<` or `>` characters in descriptions (YouTube strips them), and no off-topic keywords from other uploads.
+
+## 9. Planned Video Topic Queue
+
+| # | Status | Working Title | Format | Concept / Proof Focus |
+|---|---|---|---|---|
+| 1 | `queued` | **I Tested 3 Rust Container Runtimes — Here's What Happened** | Short (`35–55s`) + optional 16:9 | Sequel to top performer `Kiri` (`9zCDR7Hw2a4`); real cold-start/memory/throughput numbers + terminal output across 3 Rust runtimes |
+| 2 | `queued` | **How Much GPU Memory Does an LLM Really Need?** | Short (`35–55s`) + optional 16:9 | Weights + KV cache + activations breakdown; real VRAM formula / `nvidia-smi` or calculation across FP16 vs Q4/Q8 quantization |
+| 3 | `done` | WinRust Isn't 46 MB (Check the Fine Print First) | Short (`38.1s`) | `46 MB` shell + `53 MB` search index = `99 MB` vs Explorer `366 MB`; `winrust.com` warning; `v0.9.0` |
+| 4 | `done` | Rusty Teams / Muelle / Rusty Files trio | Shorts | Signal Stage rendered & verified |
+
