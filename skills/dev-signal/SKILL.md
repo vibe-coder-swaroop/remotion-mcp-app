@@ -21,6 +21,9 @@ Make it with `create_dev_signal_video`, which enforces all three:
 4. Call `get_render_status` with the returned jobId for Preview MP4 and Download MP4 links.
 `get_dev_signal_kit` scenes are layout demos with placeholder data. Do not publish them as they are.
 
+## Style direction
+Before writing a video, read the `dev-signal-styles` skill and pick a direction that differs from the last three.
+
 ## Quick Start
 1. Call `get_dev_signal_kit` with `format: "longform"` or `format: "shorts"` to retrieve the complete ready-to-compile virtual file map (`/src/devSignalTheme.ts`, `/src/components.tsx`, `/src/scenes.tsx`, `/src/Video.tsx`), `brandHandle` (`@DevSignal_yt`), and `logoAssetPath` (`assets/dev-signal-logo.jpg`).
 2. Customize the props/copy/real screenshots in `/src/Video.tsx` (keep the shared theme and primitives intact, and keep `@DevSignal_yt` as the channel handle) and call `create_video` with `files: JSON.stringify(kit.files)` plus the kit's recommended `width`, `height`, `fps`, and `durationInFrames`.
