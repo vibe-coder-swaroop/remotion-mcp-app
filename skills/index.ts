@@ -7,6 +7,7 @@ import { BLENDER_MCP_SKILL } from "./blender-3d.js";
 import { RAPIER_PHYSICS_SKILL } from "./react-three-rapier-physics.js";
 import { LEMO_OPUSCAR_SKILL } from "./lemo-opuscar.js";
 import { DEV_SIGNAL_SKILL } from "./dev-signal.js";
+import { DEV_SIGNAL_STYLES_SKILL } from "./dev-signal-styles.js";
 
 export const VIDEO_SKILL_IDS = [
   "film-styles",
@@ -18,6 +19,7 @@ export const VIDEO_SKILL_IDS = [
   "react-three-rapier-physics",
   "lemo-opuscar",
   "dev-signal",
+  "dev-signal-styles",
 ] as const;
 
 export type VideoSkillId = (typeof VIDEO_SKILL_IDS)[number];
@@ -32,6 +34,7 @@ export const VIDEO_SKILL_CATALOG = [
   { id: "react-three-rapier-physics", name: "React Three Rapier physics", summary: "Three.js scenes, rigid bodies, colliders, joints, collisions, and deterministic physics shots.", execution: "Installed React Three Fiber/Rapier runtime with starter scene; bake transforms when deterministic seeking is required." },
   { id: "lemo-opuscar", name: "Lemo-Opuscar 99-style library", summary: "Search and load all 99 style guides, then implement them as original Remotion compositions.", execution: "Bundled CC BY-NC 4.0 guides; render through the existing Remotion renderer." },
   { id: "dev-signal", name: "Dev Signal channel style kit", summary: "Dual-polarity Midnight/Frost-Slate YouTube channel system, Pulse-Bot mascot, sonar reveals, license spotlights, and 16:9 / 9:16 templates.", execution: "Original Remotion-native kit; call get_dev_signal_kit to load ready-to-compile virtual files." },
+  { id: "dev-signal-styles", name: "Dev Signal style direction", summary: "12 directions and a move library drawn from all repo styles and engines, so each video looks different.", execution: "Read before writing a Dev Signal video." },
 ] as const;
 
 export const VIDEO_SKILLS: Record<VideoSkillId, string> = {
@@ -44,4 +47,5 @@ export const VIDEO_SKILLS: Record<VideoSkillId, string> = {
   "react-three-rapier-physics": RAPIER_PHYSICS_SKILL,
   "lemo-opuscar": LEMO_OPUSCAR_SKILL,
   "dev-signal": DEV_SIGNAL_SKILL,
+  "dev-signal-styles": DEV_SIGNAL_STYLES_SKILL,
 };
