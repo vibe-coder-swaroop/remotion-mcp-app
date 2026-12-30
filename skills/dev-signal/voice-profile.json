@@ -41,13 +41,13 @@
     "bitrate": "96k",
     "defaultAtempo": 1.08,
     "atempoBounds": [1.0, 1.18],
-    "highpassHz": 85,
+    "optionalSystemFfmpegHighpassHz": 85,
     "loudnorm": {
       "integratedLufs": -14,
       "truePeakDb": -1.5,
       "lra": 7
     },
-    "ffmpegFilterChain": "atempo={atempo},highpass=f=85,loudnorm=I=-14:TP=-1.5:LRA=7"
+    "ffmpegFilterChain": "atempo={atempo},loudnorm=I=-14:TP=-1.5:LRA=7"
   },
   "customVoiceUpgradeNote": "If creating a bespoke Voice Design persona later, replace voiceConfig.prebuiltVoiceConfig with { voice: 'voice_<id>' } while keeping lockedModel, languageCode, speechMetadata.style, and ffmpeg mastering unchanged."
 }

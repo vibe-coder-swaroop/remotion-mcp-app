@@ -73,21 +73,34 @@ async function synthesizeOne(text, outPath, { atempo, apiKey, ffmpeg }) {
   const [minT, maxT] = profile.postProcessing.atempoBounds;
   const clampedTempo = Math.min(maxT, Math.max(minT, Number(atempo ?? profile.postProcessing.defaultAtempo)));
   const url = profile.endpoint.replace("{model}", profile.lockedModel);
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify(buildPayload(text)),
-  });
-  const body = await res.json();
-  if (!res.ok) {
-    // Strictly no silent fallback to a different model — keeps the brand voice locked.
-    throw new Error(`${profile.lockedModel} HTTP ${res.status}: ${JSON.stringify(body).slice(0, 400)}`);
-  }
-  const { data, mimeType } = extractAudioPart(body);
-  const buf = Buffer.from(data, "base64");
   const tmpRaw = `${outPath}.raw`;
   fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
-  fs.writeFileSync(tmpRaw, buf);
+
+  let buf, mimeType = "audio/wav";
+  if (fs.existsSync(tmpRaw) && fs.statSync(tmpRaw).size > 1000) {
+    buf = fs.readFileSync(tmpRaw);
+  } else {
+    let body, ok = false;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify(buildPayload(text)),
+      });
+      body = await res.json();
+      if (res.ok) { ok = true; break; }
+      if (![429, 500, 502, 503, 504].includes(res.status) || attempt === 3) {
+        // Strictly no silent fallback to a different model — keeps the brand voice locked.
+        throw new Error(`${profile.lockedModel} HTTP ${res.status}: ${JSON.stringify(body).slice(0, 400)}`);
+      }
+      await new Promise((r) => setTimeout(r, 4000 * attempt));
+    }
+    if (!ok) throw new Error(`${profile.lockedModel} failed after retries`);
+    const extracted = extractAudioPart(body);
+    mimeType = extracted.mimeType;
+    buf = Buffer.from(extracted.data, "base64");
+    fs.writeFileSync(tmpRaw, buf);
+  }
 
   const isWav = buf.subarray(0, 4).toString("ascii") === "RIFF" || mimeType.includes("wav");
   const filter = profile.postProcessing.ffmpegFilterChain.replace("{atempo}", clampedTempo.toFixed(3));
