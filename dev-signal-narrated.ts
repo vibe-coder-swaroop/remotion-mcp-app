@@ -1,4 +1,5 @@
 // Builds a Dev Signal video that always has a voiceover, word-timed captions and real screenshots.
+import { planShots, shotSchema } from "./dev-signal-shots.js";
 import { execFile, spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -99,13 +100,15 @@ export const narratedVideoSchema = z.object({
   format: z.enum(["shorts", "longform"]).optional().default("shorts"),
   title: z.string().min(1).max(100),
   series: z.string().min(1).max(40).optional().default("DEV SIGNAL · REPO OF THE DAY"),
-  style: z.enum(["signal-stage", "fact-proof", "signal-host"]).default("signal-stage").describe("Look of the video: signal-stage (default, uses visual layouts), fact-proof (quote zoomed and highlighted on the real page), signal-host (Pulse-Bot mascot presents the proof and speaks the captions)"),
+  style: z.enum(["signal-stage", "mix"]).default("signal-stage").describe("signal-stage (default, uses visual layouts), or mix: each scene is assembled from openers, page frames, cuts, looks and caption styles, so videos do not repeat. Read the dev-signal-director skill first."),
+  variation: z.number().int().min(0).max(9999).optional().describe("mix only: change this number to get a different automatic combination for the same script"),
   scenes: z.array(z.object({
     headline: z.string().min(1).max(44).describe("On-screen headline"),
     script: z.string().min(10).max(400).describe("Exact words spoken in this scene's voiceover"),
     voiceoverUrl: z.string().max(7_000_000).describe("https URL or data:audio/... URI of this scene's voiceover"),
     pageUrl: z.string().url().max(300).describe("https://github.com/... page the server screenshots for this scene"),
     visual: sceneVisualSchema.describe("Optional Signal Stage layout (chapter-slam, proof-spotlight, architecture-flow, benchmark-flip, roadmap-agenda, cta-outro, or legacy hook-stat, light-cards, flow, vs-split, checklist, screenshot)"),
+    shot: shotSchema.optional().describe("mix only: choose pieces for this scene; anything left out is picked automatically"),
     proof: z.object({
       quote: z.string().min(6).max(160).describe("Exact words from the page; the render fails if they are not there"),
       stat: z.string().min(1).max(8).optional().describe("Big figure or term for the fact card; must appear inside the quote"),
@@ -114,12 +117,11 @@ export const narratedVideoSchema = z.object({
     }).refine((p) => !p.stat || p.quote.toLowerCase().includes(p.stat.toLowerCase()), { message: "proof.stat must appear inside proof.quote." })
       .refine((p) => !p.crossed || p.crossed.every((w) => p.quote.toLowerCase().includes(w.toLowerCase())), { message: "Every proof.crossed word must appear inside proof.quote." })
       .optional()
-      .describe("fact-proof and signal-host only: the quoted line is zoomed and highlighted on the real page"),
+      .describe("mix only: the quoted line is highlighted on the real page"),
   })).min(1).max(8),
   render: z.boolean().optional().default(true).describe("Start an MP4 render straight away"),
-}).refine((v) => v.style !== "signal-stage" || v.scenes.every((s) => !s.proof), { message: "proof needs style fact-proof or signal-host." });
+}).refine((v) => v.style === "mix" || v.scenes.every((s) => !s.proof && !s.shot), { message: "proof and shot need style mix." });
 
-export const STYLE_TEMPLATES = { "signal-stage": "NarratedVideo.tsx", "fact-proof": "FactProofVideo.tsx", "signal-host": "HostVideo.tsx" } as const;
 
 export type NarratedInput = z.infer<typeof narratedVideoSchema>;
 
@@ -375,6 +377,7 @@ let busy = false;
 
 export async function buildNarratedProject(input: NarratedInput) {
   if (busy) throw new Error("Another Dev Signal video is being prepared. Try again shortly.");
+  const shots = input.style === "mix" ? planShots(input) : undefined;
   busy = true;
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-signal-"));
   try {
@@ -407,6 +410,7 @@ export async function buildNarratedProject(input: NarratedInput) {
         words: words[i],
         durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
         ...(scene.visual ? { visual: scene.visual } : {}),
+        ...(shots ? { shot: shots[i] } : {}),
       });
     }
     const template = (name: string) => readFile(path.join(process.cwd(), "templates/dev-signal", name), "utf8");
@@ -420,7 +424,8 @@ export async function buildNarratedProject(input: NarratedInput) {
       durationInFrames: scenes.reduce((sum, s) => sum + s.durationInFrames, 0),
       entryFile: "/src/Video.tsx",
       files: {
-        "/src/Video.tsx": await template(STYLE_TEMPLATES[input.style]),
+        "/src/Video.tsx": await template(shots ? "MixVideo.tsx" : "NarratedVideo.tsx"),
+        ...(shots ? { "/src/mixLooks.tsx": await template("mixLooks.tsx"), "/src/mixParts.tsx": await template("mixParts.tsx") } : {}),
         "/src/devSignalTheme.ts": await template("devSignalTheme.ts"),
         "/src/components.tsx": await template("components.tsx"),
         "/src/data.ts": `export const SERIES = ${JSON.stringify(input.series)};\nexport const FONTS = ${JSON.stringify(fonts)};\nexport const SCENES = ${JSON.stringify(scenes)};\n`,

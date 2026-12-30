@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { planShots } from "./dev-signal-shots.js";
 import { FIND_QUOTE_JS, type NarratedInput } from "./dev-signal-narrated.js";
 import {
   acquireActivityLease,
@@ -13,8 +14,9 @@ import {
 import { DEV_SIGNAL_SHARED_FILES } from "./skills/dev-signal-kit.js";
 import {
   DEV_SIGNAL_ALIGN_WORDS_PY,
-  DEV_SIGNAL_FACT_PROOF_VIDEO_TSX,
-  DEV_SIGNAL_HOST_VIDEO_TSX,
+  DEV_SIGNAL_MIX_LOOKS_TSX,
+  DEV_SIGNAL_MIX_PARTS_TSX,
+  DEV_SIGNAL_MIX_VIDEO_TSX,
   DEV_SIGNAL_NARRATED_VIDEO_TSX,
 } from "./skills/dev-signal-narrated-assets.js";
 
@@ -515,6 +517,7 @@ try {
       words: words[i],
       durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
       ...(scene.visual ? { visual: scene.visual } : {}),
+      ...(scene.shot ? { shot: scene.shot } : {}),
     };
   });
 
@@ -572,12 +575,6 @@ registerRoot(Root);
 `;
 }
 
-const STYLE_SOURCES = {
-  "signal-stage": DEV_SIGNAL_NARRATED_VIDEO_TSX,
-  "fact-proof": DEV_SIGNAL_FACT_PROOF_VIDEO_TSX,
-  "signal-host": DEV_SIGNAL_HOST_VIDEO_TSX,
-};
-
 export async function startInstaboxNarratedRender(
   input: NarratedInput,
   machineId?: string,
@@ -588,6 +585,9 @@ export async function startInstaboxNarratedRender(
       throw new Error("pageUrl must be an https://github.com/ page.");
     }
   }
+
+  const shots = input.style === "mix" ? planShots(input) : undefined;
+  const planned = shots ? { ...input, scenes: input.scenes.map((scene, i) => ({ ...scene, shot: shots[i] })) } : input;
 
   const cfg = getInstaboxConfig(machineId);
   const rawUuid = randomUUID();
@@ -610,9 +610,13 @@ export async function startInstaboxNarratedRender(
       `${jobDir}/status.json`,
       JSON.stringify({ id: jobId, mode: "instabox", status: "preparing", progress: 5, fileName: safeName }),
     );
-    await uploadInstaboxFile(cfg.machineId, `${jobDir}/input.json`, JSON.stringify(input));
+    await uploadInstaboxFile(cfg.machineId, `${jobDir}/input.json`, JSON.stringify(planned));
     await uploadInstaboxFile(cfg.machineId, `${jobDir}/align_words.py`, DEV_SIGNAL_ALIGN_WORDS_PY);
-    await uploadInstaboxFile(cfg.machineId, `${projectDir}/src/Video.tsx`, STYLE_SOURCES[input.style]);
+    await uploadInstaboxFile(cfg.machineId, `${projectDir}/src/Video.tsx`, shots ? DEV_SIGNAL_MIX_VIDEO_TSX : DEV_SIGNAL_NARRATED_VIDEO_TSX);
+    if (shots) {
+      await uploadInstaboxFile(cfg.machineId, `${projectDir}/src/mixLooks.tsx`, DEV_SIGNAL_MIX_LOOKS_TSX);
+      await uploadInstaboxFile(cfg.machineId, `${projectDir}/src/mixParts.tsx`, DEV_SIGNAL_MIX_PARTS_TSX);
+    }
     await uploadInstaboxFile(
       cfg.machineId,
       `${projectDir}/src/devSignalTheme.ts`,

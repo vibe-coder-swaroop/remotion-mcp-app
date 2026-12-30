@@ -22,15 +22,7 @@ Make it with `create_dev_signal_video`, which enforces all three:
 `get_dev_signal_kit` scenes are layout demos with placeholder data. Do not publish them as they are.
 
 ## Video styles
-Pick one with the `style` input of `create_dev_signal_video`.
-
-| style | look | per-scene input |
-| --- | --- | --- |
-| `signal-stage` (default) | Signal Stage layouts | `visual` |
-| `fact-proof` | quoted line zoomed and highlighted on the real page, with a fact card | `proof` |
-| `signal-host` | Pulse-Bot is the brand face: presents the fact, then speaks the captions | `proof` |
-
-`proof` is `{ quote, stat?, label?, crossed? }`. The quote must be exact words on `pageUrl`, or the render fails.
+`create_dev_signal_video` takes `style`: `signal-stage` (default, uses `visual` layouts) or `mix`. For `mix`, read the `dev-signal-director` skill first: each scene is assembled from interchangeable openers, page shots, cuts, looks and captions, with `proof: { quote, stat?, label?, crossed? }` highlighting exact words on the real page.
 
 ## Quick Start
 1. Call `get_dev_signal_kit` with `format: "longform"` or `format: "shorts"` to retrieve the complete ready-to-compile virtual file map (`/src/devSignalTheme.ts`, `/src/components.tsx`, `/src/scenes.tsx`, `/src/Video.tsx`), `brandHandle` (`@DevSignal_yt`), and `logoAssetPath` (`assets/dev-signal-logo.jpg`).

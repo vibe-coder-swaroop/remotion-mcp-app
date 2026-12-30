@@ -60,9 +60,9 @@ assert.equal(
   await readFile(resolve(repoRoot, "templates/dev-signal/NarratedVideo.tsx"), "utf8"),
   "Drift detected: NarratedVideo.tsx",
 );
-for (const [name, file] of [["FACT_PROOF", "FactProofVideo"], ["HOST", "HostVideo"]]) {
+for (const [name, file] of [["MIX_VIDEO", "MixVideo"], ["MIX_LOOKS", "mixLooks"], ["MIX_PARTS", "mixParts"]]) {
   assert.equal(
-    narratedAssetsMod[`DEV_SIGNAL_${name}_VIDEO_TSX`],
+    narratedAssetsMod[`DEV_SIGNAL_${name}_TSX`],
     await readFile(resolve(repoRoot, `templates/dev-signal/${file}.tsx`), "utf8"),
     `Drift detected: ${file}.tsx`,
   );
@@ -73,6 +73,24 @@ assert.equal(
   "Drift detected: scripts/align_words.py",
 );
 console.log("PASS template parity: skills/dev-signal-kit.ts and dev-signal-narrated-assets.ts match disk files byte-for-byte");
+
+// The shot planner must vary neighbouring scenes and respect what each scene can show.
+const { planShots, SHOT_OPTIONS } = await importTypeScript("dev-signal-shots.ts");
+const proof = { quote: "npm install needs no tsc", stat: "no", crossed: ["tsc"] };
+for (let variation = 0; variation < 40; variation++) {
+  const input = { title: "t", variation, scenes: Array.from({ length: 5 }, (_, i) => ({ script: `scene ${i}`, ...(i % 2 ? { proof } : {}) })) };
+  const plan = planShots(input);
+  assert.deepEqual(plan, planShots(input), "plan must be repeatable");
+  assert.notEqual(plan[0].opener, "none");
+  plan.forEach((shot, i) => {
+    for (const axis of ["frame", "cut", "look"]) if (i) assert.notEqual(shot[axis], plan[i - 1][axis], `${axis} repeated`);
+    if (!input.scenes[i].proof) assert.ok(!["magnify", "lift"].includes(shot.frame));
+    if (shot.caption === "bubble") assert.notEqual(shot.host, "none");
+  });
+}
+assert.throws(() => planShots({ title: "t", scenes: [{ script: "x", shot: { frame: "magnify" } }] }), /needs proof/);
+assert.ok(SHOT_OPTIONS.cut.length >= 7);
+console.log("PASS shot planner");
 
 // 3. Verify esbuild compiles both longform and shorts kits using virtual file map (matching utils.ts)
 for (const format of ["longform", "shorts"]) {

@@ -25,6 +25,7 @@ import { getRenderDownload, getRenderStatus, renderDownloadUrl, startRender } fr
 import { VIDEO_SKILL_CATALOG, VIDEO_SKILLS, VIDEO_SKILL_IDS } from "./skills/index.js";
 import { getLemoOpuscarStyle, searchLemoOpuscarStyles } from "./skills/lemo-opuscar.js";
 import { getVideoEngineExampleContent, VIDEO_ENGINE_EXAMPLE_IDS } from "./skills/engine-examples.js";
+import { planShots } from "./dev-signal-shots.js";
 import { getDevSignalKit } from "./skills/dev-signal-kit.js";
 import { buildNarratedProject, narratedVideoSchema } from "./dev-signal-narrated.js";
 import {
@@ -409,6 +410,7 @@ export const createDevSignalVideo = server.tool({
             status: job.status,
             scenes: params.scenes.length,
             format: params.format,
+            ...(params.style === "mix" ? { shots: planShots(params) } : {}),
             next: "Call get_render_status with this jobId (auto-wakes if the VM sleeps; first run sets up faster-whisper base.en once on /data).",
           }),
         }],
@@ -416,7 +418,7 @@ export const createDevSignalVideo = server.tool({
     }
     const project = await buildNarratedProject(params);
     const parsed = projectVideoSchema.parse(project);
-    const summary = { seconds: Math.round((parsed.durationInFrames / parsed.fps) * 10) / 10, scenes: params.scenes.length, width: parsed.width, height: parsed.height };
+    const summary = { seconds: Math.round((parsed.durationInFrames / parsed.fps) * 10) / 10, scenes: params.scenes.length, width: parsed.width, height: parsed.height, ...(params.style === "mix" ? { shots: planShots(params) } : {}) };
     if (!params.render) return { content: [{ type: "text" as const, text: JSON.stringify({ ...summary, rendered: false }) }] };
     const job = await startRender(parsed, "local");
     return { content: [{ type: "text" as const, text: JSON.stringify({ ...summary, jobId: job.id, next: "Call get_render_status with this jobId." }) }] };
