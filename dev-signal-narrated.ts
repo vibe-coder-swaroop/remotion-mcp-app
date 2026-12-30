@@ -99,16 +99,62 @@ export const narratedVideoSchema = z.object({
   format: z.enum(["shorts", "longform"]).optional().default("shorts"),
   title: z.string().min(1).max(100),
   series: z.string().min(1).max(40).optional().default("DEV SIGNAL · REPO OF THE DAY"),
+  style: z.enum(["signal-stage", "fact-proof", "signal-host"]).default("signal-stage").describe("Look of the video: signal-stage (default, uses visual layouts), fact-proof (quote zoomed and highlighted on the real page), signal-host (Pulse-Bot mascot presents the proof and speaks the captions)"),
   scenes: z.array(z.object({
     headline: z.string().min(1).max(44).describe("On-screen headline"),
     script: z.string().min(10).max(400).describe("Exact words spoken in this scene's voiceover"),
     voiceoverUrl: z.string().max(7_000_000).describe("https URL or data:audio/... URI of this scene's voiceover"),
     pageUrl: z.string().url().max(300).describe("https://github.com/... page the server screenshots for this scene"),
     visual: sceneVisualSchema.describe("Optional Signal Stage layout (chapter-slam, proof-spotlight, architecture-flow, benchmark-flip, roadmap-agenda, cta-outro, or legacy hook-stat, light-cards, flow, vs-split, checklist, screenshot)"),
+    proof: z.object({
+      quote: z.string().min(6).max(160).describe("Exact words from the page; the render fails if they are not there"),
+      stat: z.string().min(1).max(8).optional().describe("Big figure or term for the fact card; must appear inside the quote"),
+      label: z.string().min(1).max(34).optional().describe("Short explanation shown beside the stat"),
+      crossed: z.array(z.string().min(2).max(14)).min(1).max(4).optional().describe("Words from the quote to show struck out, e.g. tools it does not need"),
+    }).refine((p) => !p.stat || p.quote.toLowerCase().includes(p.stat.toLowerCase()), { message: "proof.stat must appear inside proof.quote." })
+      .refine((p) => !p.crossed || p.crossed.every((w) => p.quote.toLowerCase().includes(w.toLowerCase())), { message: "Every proof.crossed word must appear inside proof.quote." })
+      .optional()
+      .describe("fact-proof and signal-host only: the quoted line is zoomed and highlighted on the real page"),
   })).min(1).max(8),
   render: z.boolean().optional().default(true).describe("Start an MP4 render straight away"),
-});
+}).refine((v) => v.style !== "signal-stage" || v.scenes.every((s) => !s.proof), { message: "proof needs style fact-proof or signal-host." });
+
+export const STYLE_TEMPLATES = { "signal-stage": "NarratedVideo.tsx", "fact-proof": "FactProofVideo.tsx", "signal-host": "HostVideo.tsx" } as const;
+
 export type NarratedInput = z.infer<typeof narratedVideoSchema>;
+
+// Runs inside the page: find the quoted words, scroll them into view and return their box as viewport fractions.
+export const FIND_QUOTE_JS = `(quote) => {
+  const root = document.querySelector("article.markdown-body") || document.querySelector("main") || document.body;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = "";
+  const map = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (let i = 0; i < node.data.length; i++) {
+      const c = /\\s/.test(node.data[i]) ? " " : node.data[i].toLowerCase();
+      if (c === " " && (text === "" || text.endsWith(" "))) continue;
+      text += c;
+      map.push([node, i]);
+    }
+  }
+  const needle = quote.trim().replace(/\\s+/g, " ").toLowerCase();
+  const at = text.indexOf(needle);
+  if (at < 0) return null;
+  const range = document.createRange();
+  range.setStart(map[at][0], map[at][1]);
+  range.setEnd(map[at + needle.length - 1][0], map[at + needle.length - 1][1] + 1);
+  window.scrollBy({ top: range.getBoundingClientRect().top - innerHeight * 0.4, behavior: "instant" });
+  const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+  if (!rects.length) return null;
+  const left = Math.max(0, Math.min(...rects.map((r) => r.left)));
+  const top = Math.max(0, Math.min(...rects.map((r) => r.top)));
+  const right = Math.min(innerWidth, Math.max(...rects.map((r) => r.right)));
+  const bottom = Math.min(innerHeight, Math.max(...rects.map((r) => r.bottom)));
+  if (right <= left || bottom <= top) return null;
+  return { x: left / innerWidth, y: top / innerHeight, w: (right - left) / innerWidth, h: (bottom - top) / innerHeight };
+}`;
+
+type Box = { x: number; y: number; w: number; h: number };
 
 const blocked = new BlockList();
 for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16], ["224.0.0.0", 3]] as const) blocked.addSubnet(net, bits, "ipv4");
@@ -166,20 +212,21 @@ async function checkGithubPage(initialUrl: URL): Promise<void> {
   throw new Error(`${initialUrl.href} caused too many redirects.`);
 }
 
-async function screenshot(pageUrl: string, dir: string, name: string, vertical: boolean): Promise<string> {
+async function screenshot(pageUrl: string, dir: string, name: string, vertical: boolean, proofStyle: boolean, quote?: string): Promise<{ image: string; box?: Box }> {
   const url = new URL(pageUrl);
   if (url.protocol !== "https:" || url.hostname !== "github.com") throw new Error("pageUrl must be an https://github.com/ page.");
   await checkGithubPage(url);
   const png = path.join(dir, `${name}.png`);
   const jpg = path.join(dir, `${name}.jpg`);
-  await writeFile(png, await capture(url, path.join(dir, `profile-${name}`), vertical ? { width: 860, height: 740 } : { width: 1300, height: 418 }));
+  const shot = await capture(url, path.join(dir, `profile-${name}`), vertical ? proofStyle ? { width: 600, height: 489 } : { width: 760, height: 740 } : { width: 1300, height: 418 }, proofStyle, quote);
+  await writeFile(png, shot.data);
   await run("ffmpeg", ["-y", "-loglevel", "error", "-i", png, "-q:v", "3", jpg]);
-  return `data:image/jpeg;base64,${(await readFile(jpg)).toString("base64")}`;
+  return { image: `data:image/jpeg;base64,${(await readFile(jpg)).toString("base64")}`, box: shot.box };
 }
 
 // Chromium's --screenshot flag paints a blank image for #anchor URLs, so drive the page over DevTools
 // and scroll to the anchored element before capturing.
-async function capture(url: URL, profile: string, size: { width: number; height: number }): Promise<Buffer> {
+async function capture(url: URL, profile: string, size: { width: number; height: number }, exactViewport: boolean, quote?: string): Promise<{ data: Buffer; box?: Box }> {
   const chromiumPath = process.env.CHROMIUM_PATH ?? "chromium";
   const isShell = path.basename(chromiumPath).includes("headless-shell");
   const args = [
@@ -246,6 +293,8 @@ async function capture(url: URL, profile: string, size: { width: number; height:
     const evaluate = async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true }, 25000)).result.value;
 
     await send("Page.enable");
+    // --window-size is not the viewport size. The proof styles need the exact viewport to place the highlight.
+    if (exactViewport) await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1.5, mobile: false });
     await send("Page.navigate", { url: `${url.origin}${url.pathname}` }, 30000);
     await sleep(1000);
     for (let i = 0; i < 40; i++) {
@@ -262,10 +311,16 @@ async function capture(url: URL, profile: string, size: { width: number; height:
       if (y < 0) throw new Error(`No "#${anchor}" section found on ${url.pathname}.`);
       await sleep(300);
     }
+    let box: Box | undefined;
+    if (quote) {
+      box = (await evaluate(`(${FIND_QUOTE_JS})(${JSON.stringify(quote)})`)) ?? undefined;
+      if (!box) throw new Error(`Quote not found on ${url.pathname}: "${quote}"`);
+      await sleep(300);
+    }
     const shot = await send("Page.captureScreenshot", { format: "png", fromSurface: true }, 25000);
     const data = Buffer.from(shot.data, "base64");
     if (data.length < 20000) throw new Error(`The capture of ${url.href} looks blank, so it was not used.`);
-    return data;
+    return { data, box };
   } finally {
     clearTimeout(timer);
     socket?.close();
@@ -341,11 +396,13 @@ export async function buildNarratedProject(input: NarratedInput) {
     const scenes = [];
     for (const [i, scene] of input.scenes.entries()) {
       const url = new URL(scene.pageUrl);
+      const shot = await screenshot(scene.pageUrl, dir, `shot-${i}`, vertical, input.style !== "signal-stage", scene.proof?.quote);
       scenes.push({
         headline: scene.headline,
         pageLabel: `${url.hostname}${url.pathname}`,
         capturedOn,
-        screenshot: await screenshot(scene.pageUrl, dir, `shot-${i}`, vertical),
+        screenshot: shot.image,
+        proof: scene.proof && shot.box ? { ...scene.proof, box: shot.box } : undefined,
         audio: audio[i].uri,
         words: words[i],
         durationInFrames: Math.ceil((audio[i].seconds + 0.35) * FPS),
@@ -363,7 +420,7 @@ export async function buildNarratedProject(input: NarratedInput) {
       durationInFrames: scenes.reduce((sum, s) => sum + s.durationInFrames, 0),
       entryFile: "/src/Video.tsx",
       files: {
-        "/src/Video.tsx": await template("NarratedVideo.tsx"),
+        "/src/Video.tsx": await template(STYLE_TEMPLATES[input.style]),
         "/src/devSignalTheme.ts": await template("devSignalTheme.ts"),
         "/src/components.tsx": await template("components.tsx"),
         "/src/data.ts": `export const SERIES = ${JSON.stringify(input.series)};\nexport const FONTS = ${JSON.stringify(fonts)};\nexport const SCENES = ${JSON.stringify(scenes)};\n`,

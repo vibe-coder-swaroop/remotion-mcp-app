@@ -21,6 +21,17 @@ Make it with `create_dev_signal_video`, which enforces all three:
 4. Call `get_render_status` with the returned jobId for Preview MP4 and Download MP4 links.
 `get_dev_signal_kit` scenes are layout demos with placeholder data. Do not publish them as they are.
 
+## Video styles
+Pick one with the `style` input of `create_dev_signal_video`.
+
+| style | look | per-scene input |
+| --- | --- | --- |
+| `signal-stage` (default) | Signal Stage layouts | `visual` |
+| `fact-proof` | quoted line zoomed and highlighted on the real page, with a fact card | `proof` |
+| `signal-host` | Pulse-Bot is the brand face: presents the fact, then speaks the captions | `proof` |
+
+`proof` is `{ quote, stat?, label?, crossed? }`. The quote must be exact words on `pageUrl`, or the render fails.
+
 ## Quick Start
 1. Call `get_dev_signal_kit` with `format: "longform"` or `format: "shorts"` to retrieve the complete ready-to-compile virtual file map (`/src/devSignalTheme.ts`, `/src/components.tsx`, `/src/scenes.tsx`, `/src/Video.tsx`), `brandHandle` (`@DevSignal_yt`), and `logoAssetPath` (`assets/dev-signal-logo.jpg`).
 2. Customize the props/copy/real screenshots in `/src/Video.tsx` (keep the shared theme and primitives intact, and keep `@DevSignal_yt` as the channel handle) and call `create_video` with `files: JSON.stringify(kit.files)` plus the kit's recommended `width`, `height`, `fps`, and `durationInFrames`.

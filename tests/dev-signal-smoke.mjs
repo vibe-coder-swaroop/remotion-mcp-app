@@ -60,6 +60,13 @@ assert.equal(
   await readFile(resolve(repoRoot, "templates/dev-signal/NarratedVideo.tsx"), "utf8"),
   "Drift detected: NarratedVideo.tsx",
 );
+for (const [name, file] of [["FACT_PROOF", "FactProofVideo"], ["HOST", "HostVideo"]]) {
+  assert.equal(
+    narratedAssetsMod[`DEV_SIGNAL_${name}_VIDEO_TSX`],
+    await readFile(resolve(repoRoot, `templates/dev-signal/${file}.tsx`), "utf8"),
+    `Drift detected: ${file}.tsx`,
+  );
+}
 assert.equal(
   narratedAssetsMod.DEV_SIGNAL_ALIGN_WORDS_PY,
   await readFile(resolve(repoRoot, "scripts/align_words.py"), "utf8"),
